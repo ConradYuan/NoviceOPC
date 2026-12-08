@@ -22,7 +22,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--version", action="version", version=f"noviceopc {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="<command>")
     for name, help_text in COMMANDS.items():
-        sub.add_parser(name, help=help_text)
+        # no add_help: -h after the command belongs to the subcommand's own parser, which is forwarded the leftovers
+        sub.add_parser(name, help=help_text, add_help=False)
 
     # Each subcommand parses its own options, so the leftovers are forwarded to it.
     args, extra = parser.parse_known_args(argv)
