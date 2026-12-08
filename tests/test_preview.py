@@ -1,0 +1,125 @@
+"""Preview layer: block rasterisation, incremental frames, fragment <-> screen mapping."""
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+from noviceopc.kernel.geometry import rectangle
+from noviceopc.kernel.optics import Grid, Imager, Source, rasterize_coverage
+from noviceopc.kernel.resist import ConstantThreshold
+from noviceopc.preview import (DRAFT, HIGH, STANDARD, PreviewEngine, ViewTransform, drag_delta, fragment_segments,
+                               hit_test, rasterize_block)
+
+
+def _grid() -> Grid:
+    return Grid.from_bbox((-200.0, -300.0, 200.0, 300.0), 8.0, 64.0)
+
+
+def _engine(quality=STANDARD) -> PreviewEngine:
+    target = [rectangle(-100.0, -200.0, -20.0, 200.0), rectangle(20.0, -200.0, 100.0, 200.0)]
+    imager = Imager(193.0, 0.75, Source.conventional(0.5), kernel_nm=320.0)
+    return PreviewEngine(target, imager, ConstantThreshold(0.3), pixel=8.0, margin=200.0, quality=quality)
+
+
+# ------------------------------------------------------------------------------------------------ rasterisation
+def test_rasterize_block_matches_full_rasterisation():
+    polys = [rectangle(-100.0, -200.0, -20.0, 200.0), rectangle(20.0, -200.0, 100.0, 200.0),
+             rectangle(-20.0, -20.0, 20.0, 60.0)]
+    g = _grid()
+    full = rasterize_coverage(polys, g, supersample=4)
+    for (i0, i1, j0, j1) in [(0, g.nx, 0, g.ny), (10, 40, 20, 70), (30, 34, 55, 59), (0, 0, 0, 0)]:
+        blk = rasterize_block(polys, g, i0, i1, j0, j1, supersample=4)
+        assert blk.shape == (j1 - j0, i1 - i0)
+        assert np.allclose(blk, full[j0:j1, i0:i1], atol=1e-12)
+
+
+def test_rasterize_block_of_empty_block_is_empty():
+    blk = rasterize_block([rectangle(-100.0, -200.0, -20.0, 200.0)], _grid(), 5, 5, 5, 5)
+    assert blk.shape == (0, 0)
+
+
+# ------------------------------------------------------------------------------------------------ incremental frames
+def test_incremental_frame_equals_full_frame():
+    eng = _engine()
+    eng.render()
+    idx = int(np.argmin(np.abs(eng.fl.midpoints()[:, 1])))
+    eng.set_delta(idx, 8.0)
+    inc = eng.render()
+    assert inc.block is not None and inc.block != (0, 0, 0, 0)
+    eng.invalidate()
+    full = eng.render()
+    assert full.block is None
+    assert np.allclose(inc.aerial, full.aerial, atol=1e-12)
+    assert np.allclose(inc.epe, full.epe, atol=1e-12)
+
+
+def test_unchanged_mask_skips_rasterisation():
+    eng = _engine()
+    eng.render()
+    assert eng.render().block == (0, 0, 0, 0)
+
+
+def test_quality_switch_forces_full_frame():
+    eng = _engine(DRAFT)
+    eng.render()
+    assert eng.quality is DRAFT
+    eng.set_quality(HIGH)
+    assert eng.quality is HIGH
+    assert eng.render().block is None
+
+
+def test_epe_is_measured_at_the_target_edge():
+    eng = _engine()
+    frame = eng.render()
+    assert frame.epe.shape == (len(eng.fl.frags),)
+    assert np.isfinite(frame.epe).all()
+
+
+# ------------------------------------------------------------------------------------------------ mapping
+def test_view_transform_round_trip_and_y_flip():
+    view = ViewTransform(2.0, (0.0, 0.0), (100.0, 100.0))
+    pts = np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 20.0], [-5.0, -7.5]])
+    scr = view.to_screen(pts)
+    assert np.allclose(scr[1], (120.0, 100.0))
+    assert np.allclose(scr[2], (120.0, 60.0))                  # +y world is up on screen
+    assert np.allclose(view.to_world(scr), pts)
+
+
+def test_fragment_segments_follow_the_deltas():
+    eng = _engine()
+    seg0 = fragment_segments(eng.fl, eng.deltas)
+    assert seg0.shape == (len(eng.fl.frags), 2, 2)
+    i = 3
+    eng.set_delta(i, 12.0)
+    seg1 = fragment_segments(eng.fl, eng.deltas)
+    n = eng.fl.normals()[i]
+    assert np.allclose(seg1[i] - seg0[i], 12.0 * n)
+    assert np.allclose(seg1[np.arange(len(seg1)) != i], seg0[np.arange(len(seg0)) != i])
+
+
+def test_hit_test_picks_the_grabbed_fragment():
+    eng = _engine()
+    view = ViewTransform(1.5, (0.0, 0.0), (400.0, 300.0))
+    seg = fragment_segments(eng.fl, eng.deltas)
+    for i in (0, len(seg) // 2, len(seg) - 1):
+        mid = view.to_screen(seg[i].mean(axis=0))
+        assert hit_test(seg, view, mid) == i
+    assert hit_test(seg, view, (5.0, 5.0)) is None
+
+
+def test_drag_delta_sign():
+    view = ViewTransform(2.0, (0.0, 0.0), (100.0, 100.0))
+    assert drag_delta(view, (1.0, 0.0), (100.0, 100.0), (110.0, 100.0)) == pytest.approx(5.0)
+    assert drag_delta(view, (0.0, 1.0), (100.0, 100.0), (100.0, 90.0)) == pytest.approx(5.0)   # screen y is flipped
+    assert drag_delta(view, (-1.0, 0.0), (100.0, 100.0), (110.0, 100.0)) == pytest.approx(-5.0)
+    assert drag_delta(view, (1.0, 0.0), (100.0, 100.0), (100.0, 100.0)) == pytest.approx(0.0)
+
+
+# ------------------------------------------------------------------------------------------------ packaging
+def test_preview_does_not_import_qt():
+    code = "import noviceopc.preview, sys; print('PySide6' in sys.modules)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "False"

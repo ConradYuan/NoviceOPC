@@ -1,0 +1,114 @@
+"""Incremental aerial-image preview for interactive edge dragging.
+
+The transmission map of the whole field is kept between frames; a drag only re-rasterises the pixel block where the mask
+actually changed, and the aerial image is recomputed from that. The SOCS kernels and their frequency-domain form are
+cached by the Imager, so a frame costs one mask FFT plus one inverse FFT per kernel.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import List, Optional, Sequence, Tuple
+
+import numpy as np
+from shapely.ops import unary_union
+
+from ..kernel.geometry import Polygon
+from ..kernel.opc.common import FragmentOptions, ProcessModel, measure_epe
+from ..kernel.opc.fragments import FragmentedLayout, fragment_polygons
+from ..kernel.optics import Grid, Imager, transmission_from_polygons
+from ..kernel.resist import ResistModel
+from .quality import STANDARD, Quality
+from .raster import rasterize_block
+
+Block = Tuple[int, int, int, int]
+
+
+@dataclass
+class Frame:
+    aerial: np.ndarray
+    grid: Grid
+    level: float
+    epe: np.ndarray                  # per fragment, nm, measured at the unshifted target edge
+    block: Optional[Block]           # pixel block that was re-rasterised; None = whole field
+    seconds: float
+
+
+def _tone_transmissions(tone: str) -> Tuple[float, float]:
+    return (0.0, 1.0) if tone == "clear_field" else (1.0, 0.0)
+
+
+class PreviewEngine:
+    """Drag-edge preview: fragment deltas in, aerial image and per-fragment EPE out."""
+
+    def __init__(self, target: Sequence[Polygon], imager: Imager, resist: ResistModel, tone: str = "clear_field",
+                 pixel: float = 8.0, margin: float = 480.0, fragments: Optional[FragmentOptions] = None,
+                 quality: Quality = STANDARD, search: float = 150.0):
+        self.target = list(target)
+        self.search = search
+        self.pm = ProcessModel(imager, resist, tone, pixel, margin)
+        self.fl: FragmentedLayout = fragment_polygons(self.target, fragments or FragmentOptions())
+        self.grid: Grid = self.pm.grid_for(self.fl.polys)
+        self.deltas = np.zeros(len(self.fl.frags))
+        self._mask: Optional[List[Polygon]] = None
+        self._t: Optional[np.ndarray] = None
+        self._quality = quality
+        self.imager.energy = quality.energy
+
+    @property
+    def imager(self) -> Imager:
+        return self.pm.imager
+
+    @property
+    def quality(self) -> Quality:
+        return self._quality
+
+    def set_quality(self, quality: Quality) -> None:
+        if quality is not self._quality:
+            self.imager.energy = quality.energy
+            self._quality = quality
+            self.invalidate()
+
+    def invalidate(self) -> None:
+        """Force the next render to re-rasterise the whole field (after the layout or the quality changed)."""
+        self._mask = None
+
+    def set_delta(self, index: int, value: float) -> None:
+        self.deltas[index] = value
+
+    def render(self) -> Frame:
+        t0 = time.perf_counter()
+        mask = self.fl.build(self.deltas)
+        block = self._changed_block(mask)
+        fg, bg = _tone_transmissions(self.pm.tone)
+        if self._t is None or block is None:
+            self._t = transmission_from_polygons(mask, self.grid, self.pm.tone, supersample=self._quality.supersample)
+            block = None
+        elif block != (0, 0, 0, 0):
+            i0, i1, j0, j1 = block
+            cov = rasterize_block(mask, self.grid, i0, i1, j0, j1, self._quality.supersample)
+            self._t[j0:j1, i0:i1] = bg * (1.0 - cov) + fg * cov
+        self._mask = mask
+
+        aerial = self.imager.image_from_transmission(self._t, self.grid.pixel, boundary=self._quality.boundary,
+                                                    pad_value=bg)
+        field, level = self.pm.resist.field(aerial, self.grid.pixel)
+        epe = measure_epe(field, level, self.grid, self.fl.midpoints(), self.fl.normals(),
+                          self.pm.inside_feature, self.search)
+        return Frame(aerial, self.grid, level, epe, block, time.perf_counter() - t0)
+
+    def _changed_block(self, mask: List[Polygon]) -> Optional[Block]:
+        """Pixel block covering the symmetric difference between the previous and the new mask; None when there is no
+        previous mask to compare against."""
+        if self._mask is None:
+            return None
+        sym = unary_union([p.to_shapely() for p in self._mask]).symmetric_difference(
+            unary_union([p.to_shapely() for p in mask]))
+        if sym.is_empty:
+            return (0, 0, 0, 0)
+        x0, y0, x1, y1 = sym.bounds
+        g = self.grid
+        return (max(0, int(np.floor((x0 - g.x0) / g.pixel)) - 1),
+                min(g.nx, int(np.ceil((x1 - g.x0) / g.pixel)) + 1),
+                max(0, int(np.floor((y0 - g.y0) / g.pixel)) - 1),
+                min(g.ny, int(np.ceil((y1 - g.y0) / g.pixel)) + 1))

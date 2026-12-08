@@ -13,6 +13,7 @@ COMMANDS = {
     "opc": "run OPC on a layout and write the corrected mask",
     "demo": "run the bundled teaching cases",
     "selftest": "run the physics self-checks",
+    "bench": "time the drag-edge preview frames",
 }
 
 
@@ -23,12 +24,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     for name, help_text in COMMANDS.items():
         sub.add_parser(name, help=help_text)
 
-    args = parser.parse_args(argv)
+    # Each subcommand parses its own options, so the leftovers are forwarded to it.
+    args, extra = parser.parse_known_args(argv)
     if args.command is None:
         parser.print_help()
         return 2
+    if extra and args.command != "bench":
+        parser.error(f"unrecognized arguments: {' '.join(extra)}")
     if args.command == "selftest":
         from .selftest import main as selftest_main
         return selftest_main()
+    if args.command == "bench":
+        from .bench import main as bench_main
+        return bench_main(extra)
     print(f"noviceopc {args.command}: not implemented yet", file=sys.stderr)
     return 2
