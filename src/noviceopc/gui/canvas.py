@@ -1,0 +1,287 @@
+"""The preview canvas: aerial image, printed contour, target and mask outlines, fragment handles, drag and draw tools."""
+from __future__ import annotations
+
+from typing import List, Optional, Sequence, Tuple
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPen, QWheelEvent
+from PySide6.QtWidgets import QWidget
+
+from ..kernel.geometry import Polygon, rectangle
+from ..kernel.resist import extract_contours
+from ..preview import PreviewEngine, ViewTransform, drag_delta, fragment_segments, hit_test
+from ..preview.engine import Frame
+from .i18n import tr
+
+MAX_BIAS = 80.0          # nm, largest fragment shift the canvas allows
+HANDLE_PX = 8.0          # pick radius in screen pixels
+MIN_SCALE, MAX_SCALE = 0.02, 40.0
+
+
+def _lut() -> np.ndarray:
+    """Dark navy (no light) -> near white (full intensity), as RGBA rows."""
+    lo = np.array([10.0, 14.0, 26.0])
+    hi = np.array([244.0, 247.0, 252.0])
+    rgb = (lo + (hi - lo) * np.linspace(0.0, 1.0, 256)[:, None]).astype(np.uint8)
+    out = np.empty((256, 4), np.uint8)
+    out[:, :3] = rgb
+    out[:, 3] = 255
+    return out
+
+
+_LUT = _lut()
+
+
+def _epe_color(epe: float) -> QColor:
+    """Green at 0 nm, amber around 10 nm, red from 20 nm on."""
+    t = float(min(abs(epe), 20.0) / 20.0)
+    if t < 0.5:
+        a, b = QColor(60, 200, 120), QColor(240, 190, 60)
+    else:
+        a, b = QColor(240, 190, 60), QColor(235, 70, 60)
+    k = t * 2.0 if t < 0.5 else (t - 0.5) * 2.0
+    return QColor(int(a.red() + (b.red() - a.red()) * k), int(a.green() + (b.green() - a.green()) * k),
+                  int(a.blue() + (b.blue() - a.blue()) * k))
+
+
+class PreviewCanvas(QWidget):
+    """Draws a :class:`Frame` and turns mouse / keyboard input into fragment deltas."""
+
+    frameRendered = Signal(object)
+    selectionChanged = Signal(object)
+    targetEdited = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setMinimumSize(480, 360)
+        self.engine: Optional[PreviewEngine] = None
+        self.frame: Optional[Frame] = None
+        self.contours: List[Polygon] = []
+        self.view = ViewTransform(1.0, (0.0, 0.0), (0.0, 0.0))
+        self.selected: Optional[int] = None
+        self.mode = "edit"                      # 'edit' | 'draw'
+        self._image: Optional[QImage] = None
+        self._drag: Optional[Tuple[int, np.ndarray, float]] = None        # (index, grab px, delta at grab)
+        self._pan: Optional[np.ndarray] = None
+        self._draw_start: Optional[np.ndarray] = None
+        self._draw_now: Optional[np.ndarray] = None
+        self._auto_fit = True                  # keep fitting until the user zooms or pans
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(0)
+        self._timer.timeout.connect(self._render)
+
+    # ------------------------------------------------------------------ engine plumbing
+    def set_engine(self, engine: PreviewEngine) -> None:
+        self.engine = engine
+        self.selected = None
+        self._drag = None
+        self.frame = None
+        self.contours = []
+        self.selectionChanged.emit(None)
+        self.fit()
+
+    def fit(self) -> None:
+        if self.engine is None:
+            return
+        x0, x1, y0, y1 = self.engine.grid.extent
+        w, h = max(self.width(), 1), max(self.height(), 1)
+        scale = min(w / (x1 - x0), h / (y1 - y0)) * 0.95
+        self.view = ViewTransform(scale, (0.5 * (x0 + x1), 0.5 * (y0 + y1)), (0.5 * w, 0.5 * h))
+        self._auto_fit = True
+        self.update()
+
+    def request_render(self) -> None:
+        """Render on the next event-loop turn, so a burst of mouse moves costs one frame."""
+        if self.engine is not None and not self._timer.isActive():
+            self._timer.start()
+
+    def render_now(self) -> None:
+        if self.engine is not None:
+            self._render()
+
+    def _render(self) -> None:
+        eng = self.engine
+        self.frame = eng.render()
+        region = "dark" if eng.pm.tone == "clear_field" else "bright"
+        self.contours = extract_contours(self.frame.field, self.frame.grid, self.frame.level, region)
+        idx = np.clip(self.frame.aerial * 255.0 + 0.5, 0, 255).astype(np.uint8)
+        buf = np.ascontiguousarray(_LUT[idx][::-1])                  # row 0 of the image = highest y
+        h, w = buf.shape[:2]
+        self._image = QImage(buf.tobytes(), w, h, w * 4, QImage.Format_RGBA8888).copy()
+        self.update()
+        self.frameRendered.emit(self.frame)
+
+    # ------------------------------------------------------------------ painting
+    def _path(self, polys: Sequence[Polygon]) -> QPainterPath:
+        path = QPainterPath()
+        for p in polys:
+            for ring in [p.outer] + list(p.holes):
+                pts = self.view.to_screen(ring)
+                path.moveTo(QPointF(*pts[0]))
+                for q in pts[1:]:
+                    path.lineTo(QPointF(*q))
+                path.closeSubpath()
+        return path
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.fillRect(self.rect(), QColor(12, 14, 20))
+        if self.frame is None or self._image is None:
+            p.setPen(QColor(160, 165, 180))
+            p.drawText(self.rect(), Qt.AlignCenter, tr("canvas.empty"))
+            return
+        g = self.frame.grid
+        x0, x1, y0, y1 = g.extent
+        tl, br = self.view.to_screen((x0, y1)), self.view.to_screen((x1, y0))
+        target = QRectF(QPointF(*tl), QPointF(*br))
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        p.drawImage(target, self._image, QRectF(0, 0, self._image.width(), self._image.height()))
+
+        p.setPen(QPen(QColor(120, 130, 150), 1.0, Qt.DotLine))
+        p.drawRect(target)
+        p.setPen(QPen(QColor(0, 215, 255), 1.8))
+        p.drawPath(self._path(self.contours))
+        p.setPen(QPen(QColor(210, 215, 225), 1.0, Qt.DashLine))
+        p.drawPath(self._path(self.engine.fl.polys))
+        p.setPen(QPen(QColor(255, 176, 40), 1.4))
+        p.drawPath(self._path(self.frame.mask))
+
+        self._paint_handles(p)
+        if self._draw_start is not None and self._draw_now is not None:
+            a, b = self.view.to_screen(self._draw_start), self.view.to_screen(self._draw_now)
+            p.setPen(QPen(QColor(255, 255, 255), 1.2, Qt.DashLine))
+            p.drawRect(QRectF(QPointF(*a), QPointF(*b)))
+
+    def _paint_handles(self, p: QPainter) -> None:
+        eng = self.engine
+        seg = self.view.to_screen(fragment_segments(eng.fl, eng.deltas))
+        epe = self.frame.epe
+        for i, s in enumerate(seg):
+            p.setPen(QPen(QColor(235, 70, 60) if i == self.selected else _epe_color(epe[i]), 3.0 if i == self.selected else 1.6))
+            p.drawLine(QPointF(*s[0]), QPointF(*s[1]))
+        if self.selected is not None:
+            mid = seg[self.selected].mean(axis=0)
+            text = f"{eng.deltas[self.selected]:+.1f} nm  EPE {epe[self.selected]:+.2f} nm"
+            p.setPen(QColor(255, 255, 255))
+            p.drawText(QPointF(mid[0] + 8.0, mid[1] - 8.0), text)
+
+    # ------------------------------------------------------------------ interaction
+    def _pick(self, pos) -> Optional[int]:
+        if self.engine is None:
+            return None
+        return hit_test(fragment_segments(self.engine.fl, self.engine.deltas), self.view, (pos.x(), pos.y()), HANDLE_PX)
+
+    def mousePressEvent(self, ev: QMouseEvent) -> None:
+        pos = ev.position()
+        if ev.button() == Qt.LeftButton:
+            if self.mode == "draw":
+                self._draw_start = self.view.to_world((pos.x(), pos.y()))
+                self._draw_now = self._draw_start
+            else:
+                idx = self._pick(pos)
+                self.selected = idx
+                self.selectionChanged.emit(idx)
+                if idx is not None:
+                    self._drag = (idx, np.array([pos.x(), pos.y()]), float(self.engine.deltas[idx]))
+        elif ev.button() in (Qt.MiddleButton, Qt.RightButton):
+            self._pan = np.array([pos.x(), pos.y()])
+        self.update()
+
+    def mouseMoveEvent(self, ev: QMouseEvent) -> None:
+        pos = ev.position()
+        if self._drag is not None:
+            idx, grab, d0 = self._drag
+            n = self.engine.fl.normals()[idx]
+            value = float(np.clip(d0 + drag_delta(self.view, n, grab, (pos.x(), pos.y())), -MAX_BIAS, MAX_BIAS))
+            self.engine.set_delta(idx, value)
+            self.request_render()
+        elif self._pan is not None:
+            d = np.array([pos.x(), pos.y()]) - self._pan
+            self._pan = np.array([pos.x(), pos.y()])
+            v = self.view
+            self.view = ViewTransform(v.scale, v.world_anchor, (v.screen_anchor[0] + d[0], v.screen_anchor[1] + d[1]))
+            self._auto_fit = False
+            self.update()
+        elif self._draw_start is not None:
+            self._draw_now = self.view.to_world((pos.x(), pos.y()))
+            self.update()
+
+    def mouseReleaseEvent(self, ev: QMouseEvent) -> None:
+        if ev.button() == Qt.LeftButton:
+            self._drag = None
+            if self._draw_start is not None:
+                a, b = self._draw_start, self._draw_now if self._draw_now is not None else self._draw_start
+                self._draw_start = self._draw_now = None
+                if np.hypot(*(b - a)) > self.engine.grid.pixel:
+                    self.add_rectangle(float(a[0]), float(a[1]), float(b[0]), float(b[1]))
+                self.update()
+        elif ev.button() in (Qt.MiddleButton, Qt.RightButton):
+            self._pan = None
+
+    def wheelEvent(self, ev: QWheelEvent) -> None:
+        pos = ev.position()
+        factor = 1.15 if ev.angleDelta().y() > 0 else 1.0 / 1.15
+        self.zoom(factor, (pos.x(), pos.y()))
+
+    def zoom(self, factor: float, cursor_px: Tuple[float, float]) -> None:
+        v = self.view
+        scale = float(np.clip(v.scale * factor, MIN_SCALE, MAX_SCALE))
+        w = self.view.to_world(cursor_px)
+        self.view = ViewTransform(scale,
+                                 (w[0] - (cursor_px[0] - v.screen_anchor[0]) / scale,
+                                  w[1] - (v.screen_anchor[1] - cursor_px[1]) / scale),
+                                 v.screen_anchor)
+        self._auto_fit = False
+        self.update()
+
+    def add_rectangle(self, x0: float, y0: float, x1: float, y1: float) -> None:
+        """Add a rectangle to the target layout (the draw tool)."""
+        self.engine.set_target(list(self.engine.target) + [rectangle(x0, y0, x1, y1)])
+        self.selected = None
+        self.selectionChanged.emit(None)
+        self.fit()
+        self.render_now()
+        self.targetEdited.emit()
+
+    def nudge(self, dx_px: float, dy_px: float, nm: float) -> None:
+        """Move the selected fragment by `nm` in the world direction that corresponds to a screen direction."""
+        if self.selected is None or self.engine is None:
+            return
+        v = self.view
+        a = v.to_world((0.0, 0.0))
+        b = v.to_world((dx_px, dy_px))
+        d = b - a
+        n = self.engine.fl.normals()[self.selected]
+        step = float(np.dot(d / max(np.hypot(*d), 1e-12), n)) * nm
+        value = float(np.clip(self.engine.deltas[self.selected] + step, -MAX_BIAS, MAX_BIAS))
+        self.engine.set_delta(self.selected, value)
+        self.request_render()
+
+    def keyPressEvent(self, ev: QKeyEvent) -> None:
+        step = 5.0 if ev.modifiers() & Qt.ShiftModifier else 1.0
+        key = ev.key()
+        if key == Qt.Key_Left:
+            self.nudge(-1.0, 0.0, step)
+        elif key == Qt.Key_Right:
+            self.nudge(1.0, 0.0, step)
+        elif key == Qt.Key_Up:
+            self.nudge(0.0, -1.0, step)
+        elif key == Qt.Key_Down:
+            self.nudge(0.0, 1.0, step)
+        elif key == Qt.Key_Escape:
+            self._draw_start = self._draw_now = None
+            self.selected = None
+            self.selectionChanged.emit(None)
+            self.update()
+        else:
+            super().keyPressEvent(ev)
+
+    def resizeEvent(self, ev) -> None:
+        super().resizeEvent(ev)
+        if self._auto_fit:
+            self.fit()

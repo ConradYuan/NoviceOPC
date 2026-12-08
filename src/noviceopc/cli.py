@@ -29,7 +29,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.command is None:
         parser.print_help()
         return 2
-    if extra and args.command != "bench":
+    if extra and args.command not in ("bench", "demo", "gui"):
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     if args.command == "selftest":
         from .selftest import main as selftest_main
@@ -37,5 +37,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.command == "bench":
         from .bench import main as bench_main
         return bench_main(extra)
+    if args.command == "demo":
+        from .demo import main as demo_main
+        return demo_main(extra)
+    if args.command == "gui":
+        from .gui import main as gui_main
+        return gui_main(extra)
     print(f"noviceopc {args.command}: not implemented yet", file=sys.stderr)
     return 2

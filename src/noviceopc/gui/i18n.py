@@ -1,0 +1,151 @@
+"""UI strings, Chinese and English."""
+from __future__ import annotations
+
+from typing import Dict
+
+ZH: Dict[str, str] = {
+    "app.title": "NoviceOPC — 光刻 OPC 交互仿真",
+    "menu.file": "文件",
+    "menu.view": "视图",
+    "menu.help": "帮助",
+    "action.open_gds": "打开 GDS…",
+    "action.save_mask": "保存掩模为 GDS…",
+    "action.quit": "退出",
+    "action.fit": "适应窗口",
+    "action.about": "关于",
+    "tool.edit": "拖边",
+    "tool.draw": "画矩形",
+    "action.reset": "重置修正",
+    "action.auto": "自动修正一步",
+    "label.quality": "质量",
+    "label.language": "语言",
+    "quality.draft": "草稿",
+    "quality.standard": "标准",
+    "quality.high": "精细",
+    "tab.guide": "向导",
+    "tab.params": "参数",
+    "tab.cases": "案例",
+    "tab.glossary": "术语",
+    "param.wavelength": "波长 (nm)",
+    "param.na": "数值孔径 NA",
+    "param.source": "光源形状",
+    "param.sigma_in": "内相干因子 σ_in",
+    "param.sigma_out": "外相干因子 σ_out",
+    "param.defocus": "离焦 (nm)",
+    "param.threshold": "光刻胶阈值",
+    "param.pixel": "像素 (nm)",
+    "param.margin": "仿真边距 (nm)",
+    "param.reanchor": "按孤立线重新锚定阈值",
+    "param.anchoring": "正在计算锚定阈值…",
+    "src.conventional": "常规",
+    "src.annular": "环形",
+    "src.dipole": "偶极",
+    "src.quasar": "四极",
+    "case.load": "载入案例",
+    "case.list": "教学案例",
+    "guide.prev": "上一步",
+    "guide.next": "下一步",
+    "guide.do": "执行这一步",
+    "guide.step": "第 {n} / {total} 步",
+    "glossary.term": "术语",
+    "glossary.meaning": "含义",
+    "status.ready": "就绪",
+    "status.grid": "网格 {nx}×{ny} @ {pixel:g} nm",
+    "status.frame": "帧 {ms:.0f} ms",
+    "status.epe": "EPE 均方根 {rms:.2f} nm，最大 {max:.2f} nm",
+    "status.selected": "碎片 #{i}：偏移 {delta:+.1f} nm，EPE {epe:+.2f} nm",
+    "status.none": "未选中碎片",
+    "status.hint": "左键拖动边缘 · 滚轮缩放 · 中键/右键平移 · 方向键微调 1 nm（Shift 5 nm）",
+    "msg.open_failed": "无法读取 {path}：{error}",
+    "msg.too_large": "版图太大：仿真网格 {nx}×{ny} 超过上限 {limit} 像素。请先裁剪版图。",
+    "msg.saved": "已写入 {path}（{n} 个多边形）",
+    "msg.about": "NoviceOPC {version}\n内置 LithoMask 内核（MIT 许可）\n物理：标量 Abbe 部分相干成像 + 恒定阈值光刻胶",
+    "canvas.target": "目标",
+    "canvas.mask": "掩模",
+    "canvas.print": "印制轮廓",
+    "canvas.aerial": "空中像",
+    "canvas.empty": "正在计算…",
+}
+
+EN: Dict[str, str] = {
+    "app.title": "NoviceOPC — interactive lithography OPC simulator",
+    "menu.file": "File",
+    "menu.view": "View",
+    "menu.help": "Help",
+    "action.open_gds": "Open GDS…",
+    "action.save_mask": "Save mask as GDS…",
+    "action.quit": "Quit",
+    "action.fit": "Fit to window",
+    "action.about": "About",
+    "tool.edit": "Drag edges",
+    "tool.draw": "Draw rectangle",
+    "action.reset": "Reset corrections",
+    "action.auto": "Auto-correct one step",
+    "label.quality": "Quality",
+    "label.language": "Language",
+    "quality.draft": "Draft",
+    "quality.standard": "Standard",
+    "quality.high": "Fine",
+    "tab.guide": "Guide",
+    "tab.params": "Parameters",
+    "tab.cases": "Cases",
+    "tab.glossary": "Glossary",
+    "param.wavelength": "Wavelength (nm)",
+    "param.na": "Numerical aperture NA",
+    "param.source": "Source shape",
+    "param.sigma_in": "Inner coherence σ_in",
+    "param.sigma_out": "Outer coherence σ_out",
+    "param.defocus": "Defocus (nm)",
+    "param.threshold": "Resist threshold",
+    "param.pixel": "Pixel (nm)",
+    "param.margin": "Simulation margin (nm)",
+    "param.reanchor": "Re-anchor threshold on an isolated line",
+    "param.anchoring": "Computing the anchored threshold…",
+    "src.conventional": "Conventional",
+    "src.annular": "Annular",
+    "src.dipole": "Dipole",
+    "src.quasar": "Quasar",
+    "case.load": "Load case",
+    "case.list": "Teaching cases",
+    "guide.prev": "Previous",
+    "guide.next": "Next",
+    "guide.do": "Do this step",
+    "guide.step": "Step {n} of {total}",
+    "glossary.term": "Term",
+    "glossary.meaning": "Meaning",
+    "status.ready": "Ready",
+    "status.grid": "Grid {nx}×{ny} @ {pixel:g} nm",
+    "status.frame": "frame {ms:.0f} ms",
+    "status.epe": "EPE rms {rms:.2f} nm, max {max:.2f} nm",
+    "status.selected": "Fragment #{i}: shift {delta:+.1f} nm, EPE {epe:+.2f} nm",
+    "status.none": "No fragment selected",
+    "status.hint": "Left-drag an edge · wheel to zoom · middle/right-drag to pan · arrows nudge 1 nm (Shift 5 nm)",
+    "msg.open_failed": "Cannot read {path}: {error}",
+    "msg.too_large": "Layout too large: the simulation grid {nx}×{ny} exceeds {limit} pixels. Clip the layout first.",
+    "msg.saved": "Wrote {path} ({n} polygons)",
+    "msg.about": "NoviceOPC {version}\nBundles the LithoMask kernel (MIT licence)\nPhysics: scalar Abbe partially coherent imaging + constant-threshold resist",
+    "canvas.target": "Target",
+    "canvas.mask": "Mask",
+    "canvas.print": "Printed contour",
+    "canvas.aerial": "Aerial image",
+    "canvas.empty": "Computing…",
+}
+
+STRINGS: Dict[str, Dict[str, str]] = {"zh": ZH, "en": EN}
+LANGUAGES = ("zh", "en")
+_lang = "zh"
+
+
+def language() -> str:
+    return _lang
+
+
+def set_language(lang: str) -> None:
+    global _lang
+    if lang not in STRINGS:
+        raise ValueError(f"unknown language {lang!r}; have {', '.join(STRINGS)}")
+    _lang = lang
+
+
+def tr(key: str) -> str:
+    return STRINGS[_lang].get(key, key)

@@ -27,8 +27,10 @@ Block = Tuple[int, int, int, int]
 @dataclass
 class Frame:
     aerial: np.ndarray
+    field: np.ndarray                 # resist field; printed where field >= level
     grid: Grid
     level: float
+    mask: List[Polygon]               # mask polygons the frame was computed from
     epe: np.ndarray                  # per fragment, nm, measured at the unshifted target edge
     block: Optional[Block]           # pixel block that was re-rasterised; None = whole field
     seconds: float
@@ -46,8 +48,9 @@ class PreviewEngine:
                  quality: Quality = STANDARD, search: float = 150.0):
         self.target = list(target)
         self.search = search
+        self._frag_opts = fragments or FragmentOptions()
         self.pm = ProcessModel(imager, resist, tone, pixel, margin)
-        self.fl: FragmentedLayout = fragment_polygons(self.target, fragments or FragmentOptions())
+        self.fl: FragmentedLayout = fragment_polygons(self.target, self._frag_opts)
         self.grid: Grid = self.pm.grid_for(self.fl.polys)
         self.deltas = np.zeros(len(self.fl.frags))
         self._mask: Optional[List[Polygon]] = None
@@ -68,6 +71,24 @@ class PreviewEngine:
             self.imager.energy = quality.energy
             self._quality = quality
             self.invalidate()
+
+    def set_target(self, target: Sequence[Polygon]) -> None:
+        """Replace the layout: re-fragment, re-grid and drop every delta."""
+        self.target = list(target)
+        self.fl = fragment_polygons(self.target, self._frag_opts)
+        self.grid = self.pm.grid_for(self.fl.polys)
+        self.deltas = np.zeros(len(self.fl.frags))
+        self._t = None
+        self._mask = None
+
+    def set_imager(self, imager: Imager) -> None:
+        self.pm.imager = imager
+        imager.energy = self._quality.energy
+        self.invalidate()
+
+    def set_resist(self, resist: ResistModel) -> None:
+        self.pm.resist = resist
+        self.invalidate()
 
     def invalidate(self) -> None:
         """Force the next render to re-rasterise the whole field (after the layout or the quality changed)."""
@@ -95,7 +116,7 @@ class PreviewEngine:
         field, level = self.pm.resist.field(aerial, self.grid.pixel)
         epe = measure_epe(field, level, self.grid, self.fl.midpoints(), self.fl.normals(),
                           self.pm.inside_feature, self.search)
-        return Frame(aerial, self.grid, level, epe, block, time.perf_counter() - t0)
+        return Frame(aerial, field, self.grid, level, mask, epe, block, time.perf_counter() - t0)
 
     def _changed_block(self, mask: List[Polygon]) -> Optional[Block]:
         """Pixel block covering the symmetric difference between the previous and the new mask; None when there is no
