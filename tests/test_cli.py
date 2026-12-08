@@ -17,7 +17,7 @@ def test_unimplemented_command_reports_and_fails(capsys):
 
 
 def test_nodes_lists_every_preset(capsys):
-    from noviceopc.nodes import NODES
+    from noviceopc.process import NODES
     assert main(["nodes"]) == 0
     out = capsys.readouterr().out
     assert all(n.key in out for n in NODES)

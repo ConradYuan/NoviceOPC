@@ -14,10 +14,10 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.special import erf
 
-from .kernel.geometry import rectangle
-from .kernel.opc.common import ProcessModel, measure_epe
-from .kernel.optics import Imager, Source, pupil
-from .kernel.resist import ConstantThreshold, convolve_kernel
+from ..kernel.geometry import rectangle
+from ..kernel.opc.common import ProcessModel, measure_epe
+from ..kernel.optics import Imager, Source, pupil
+from ..kernel.resist import ConstantThreshold, convolve_kernel
 
 LAMBDA = 193.0
 NA = 1.35

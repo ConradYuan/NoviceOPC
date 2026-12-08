@@ -7,17 +7,18 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from noviceopc import cases as cases_mod
-from noviceopc.demo import main as demo_main
+from noviceopc import process
+from noviceopc.cli.demo import main as demo_main
 from noviceopc.gui import i18n
 from noviceopc.kernel.opc.common import ProcessModel
+from noviceopc.preview import engine_for
 
-GUI_DIR = Path(cases_mod.__file__).parent / "gui"
+GUI_DIR = Path(i18n.__file__).parent
 
 
 def test_every_case_builds_an_engine():
-    for case in cases_mod.CASES:
-        eng = cases_mod.engine_for(case)
+    for case in process.CASES:
+        eng = engine_for(case.target(), case.recipe)
         frame = eng.render()
         assert frame.aerial.shape == eng.grid.shape
         assert np.isfinite(frame.epe).all()
@@ -25,29 +26,31 @@ def test_every_case_builds_an_engine():
 
 
 def test_contact_case_is_a_dark_field_hole():
-    eng = cases_mod.engine_for(cases_mod.case_by_key("contact"))
+    case = process.case_by_key("contact")
+    eng = engine_for(case.target(), case.recipe)
     assert eng.pm.tone == "dark_field"
     assert eng.pm.inside_feature(np.array([1.0]), 0.3) == np.array([True])
 
 
 def test_anchored_threshold_makes_the_anchor_feature_print_at_size():
-    case = cases_mod.case_by_key("isolated_line")
-    pm = cases_mod.cached_process_model(case)
+    case = process.case_by_key("isolated_line")
+    pm = case.process_model()
     assert isinstance(pm, ProcessModel)
-    assert 0.05 < pm.resist.threshold < 0.95
-    eng = cases_mod.engine_for(case)
-    frame = eng.render()
+    assert 0.05 < process.resist_threshold(pm) < 0.95
+    frame = engine_for(case.target(), case.recipe).render()
     assert abs(frame.epe).max() < 20.0            # the anchor line is close to size, not 100 nm off
 
 
-def test_process_model_cache_is_reused():
-    case = cases_mod.case_by_key("dense_lines")
-    assert cases_mod.cached_process_model(case) is cases_mod.cached_process_model(case)
+def test_threshold_cache_is_reused():
+    case = process.case_by_key("dense_lines")
+    first = case.recipe.threshold()
+    assert case.recipe.is_anchored()
+    assert case.recipe.threshold() == first
 
 
 def test_unknown_case_raises():
     with pytest.raises(KeyError):
-        cases_mod.case_by_key("nope")
+        process.case_by_key("nope")
 
 
 def test_demo_runs_a_case(capsys):
@@ -63,7 +66,7 @@ def test_demo_rejects_an_unknown_case(capsys):
 
 def test_ui_strings_cover_every_translated_key():
     literal, prefixes = set(), set()
-    for path in GUI_DIR.glob("*.py"):
+    for path in GUI_DIR.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         literal.update(re.findall(r'tr\(\s*"([a-z0-9_.]+)"\s*\)', text))
         prefixes.update(re.findall(r'tr\(\s*f"([a-z0-9_.]+)\{', text))

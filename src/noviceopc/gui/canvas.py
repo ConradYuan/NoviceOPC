@@ -76,9 +76,10 @@ class PreviewCanvas(QWidget):
         self._timer.timeout.connect(self._render)
 
     # ------------------------------------------------------------------ engine plumbing
-    def _eng(self) -> PreviewEngine:
+    def require_engine(self) -> PreviewEngine:
+        """The engine on screen. Raises when no case has been loaded yet."""
         if self.engine is None:
-            raise RuntimeError("set_engine() has not been called")
+            raise RuntimeError("no case has been loaded yet")
         return self.engine
 
     def set_engine(self, engine: PreviewEngine) -> None:
@@ -110,7 +111,7 @@ class PreviewCanvas(QWidget):
             self._render()
 
     def _render(self) -> None:
-        eng = self._eng()
+        eng = self.require_engine()
         frame = eng.render()
         self.frame = frame
         region = "dark" if eng.pm.tone == "clear_field" else "bright"
@@ -142,7 +143,7 @@ class PreviewCanvas(QWidget):
             p.setPen(QColor(160, 165, 180))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, tr("canvas.empty"))
             return
-        frame, eng = self.frame, self._eng()
+        frame, eng = self.frame, self.require_engine()
         x0, x1, y0, y1 = frame.grid.extent
         tl, br = self.view.to_screen((x0, y1)), self.view.to_screen((x1, y0))
         target = QRectF(QPointF(*tl), QPointF(*br))
@@ -198,7 +199,7 @@ class PreviewCanvas(QWidget):
                 self.selected = idx
                 self.selectionChanged.emit(idx)
                 if idx is not None:
-                    self._drag = (idx, np.array([pos.x(), pos.y()]), float(self._eng().deltas[idx]))
+                    self._drag = (idx, np.array([pos.x(), pos.y()]), float(self.require_engine().deltas[idx]))
         elif ev.button() in (Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton):
             self._pan = np.array([pos.x(), pos.y()])
         self.update()
@@ -206,7 +207,7 @@ class PreviewCanvas(QWidget):
     def mouseMoveEvent(self, ev: QMouseEvent) -> None:
         pos = ev.position()
         if self._drag is not None:
-            eng = self._eng()
+            eng = self.require_engine()
             idx, grab, d0 = self._drag
             n = eng.fl.normals()[idx]
             value = float(np.clip(d0 + drag_delta(self.view, n, grab, (pos.x(), pos.y())), -MAX_BIAS, MAX_BIAS))
@@ -229,7 +230,7 @@ class PreviewCanvas(QWidget):
             if self._draw_start is not None:
                 a, b = self._draw_start, self._draw_now if self._draw_now is not None else self._draw_start
                 self._draw_start = self._draw_now = None
-                if np.hypot(*(b - a)) > self._eng().grid.pixel:
+                if np.hypot(*(b - a)) > self.require_engine().grid.pixel:
                     self.add_rectangle(float(a[0]), float(a[1]), float(b[0]), float(b[1]))
                 self.update()
         elif ev.button() in (Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton):
@@ -253,7 +254,7 @@ class PreviewCanvas(QWidget):
 
     def add_rectangle(self, x0: float, y0: float, x1: float, y1: float) -> None:
         """Add a rectangle to the target layout (the draw tool)."""
-        eng = self._eng()
+        eng = self.require_engine()
         eng.set_target(list(eng.target) + [rectangle(x0, y0, x1, y1)])
         self.selected = None
         self.selectionChanged.emit(None)
@@ -265,7 +266,7 @@ class PreviewCanvas(QWidget):
         """Move the selected fragment by `nm` in the world direction that corresponds to a screen direction."""
         if self.selected is None:
             return
-        eng = self._eng()
+        eng = self.require_engine()
         v = self.view
         a = v.to_world((0.0, 0.0))
         b = v.to_world((dx_px, dy_px))

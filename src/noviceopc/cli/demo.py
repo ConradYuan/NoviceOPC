@@ -7,24 +7,22 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from .anchor import anchored_threshold
-from .cases import CASES, Case, cached_process_model
-from .kernel.opc.common import OPCOptions
-from .kernel.opc.engine import correct
-from .preview import STANDARD, PreviewEngine
+from ..kernel.opc.common import OPCOptions
+from ..kernel.opc.engine import correct
+from ..preview import STANDARD, engine_for
+from ..process import CASES, Case, resist_threshold
 
 
 def run_case(case: Case, with_opc: bool = True) -> None:
-    pm = cached_process_model(case)
-    eng = PreviewEngine(case.target(), pm.imager, pm.resist, case.tone, case.pixel, case.margin, quality=STANDARD)
+    eng = engine_for(case.target(), case.recipe, STANDARD)
     frame = eng.render()
     rms = float((frame.epe ** 2).mean() ** 0.5)
     print(f"[{case.key}] {len(eng.fl.polys)} polygon(s), {len(eng.fl.frags)} fragments, "
-          f"grid {eng.grid.nx}x{eng.grid.ny}, threshold {anchored_threshold(pm):.4f}")
+          f"grid {eng.grid.nx}x{eng.grid.ny}, threshold {resist_threshold(eng.pm):.4f}")
     print(f"  uncorrected  EPE rms {rms:6.2f} nm   max {float(np.max(np.abs(frame.epe))):6.2f} nm")
     if not with_opc:
         return
-    res = correct(case.target(), pm, OPCOptions())
+    res = correct(case.target(), case.process_model(), OPCOptions())
     b, a = res.epe_before, res.epe_after
     print(f"  model OPC    EPE rms {b['rms']:6.2f} -> {a['rms']:6.2f} nm   max {b['max']:6.2f} -> {a['max']:6.2f} nm "
           f"in {len(res.log)} iteration(s)")

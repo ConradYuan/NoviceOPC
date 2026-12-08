@@ -1,4 +1,5 @@
-"""Teaching guide steps and glossary. Plain data, no Qt."""
+"""What the teaching side of the window shows: the six guide steps and the glossary. Plain data, no Qt, so the CLI can
+describe the same cases headless."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -106,11 +107,3 @@ GLOSSARY: list[tuple[Text, Text]] = [
      {"zh": "阈值与离焦的变化范围内，图形仍然印得对的范围。",
       "en": "The range of threshold and defocus over which the features still print correctly."}),
 ]
-
-
-def step_count() -> int:
-    return len(STEPS)
-
-
-def step_at(index: int) -> Step | None:
-    return STEPS[index] if 0 <= index < len(STEPS) else None

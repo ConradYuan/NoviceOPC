@@ -110,8 +110,8 @@ def test_draw_tool_adds_a_rectangle(win):
 
 def test_guide_actions_run(win):
     for step in range(6):
-        win._goto_step(step)
-        win.btn_do.click()
+        win.guide.goto(step)
+        win.guide.btn_do.click()
         _settle(win)
     assert win.case is not None
 
@@ -127,11 +127,11 @@ def test_switching_case_announces_the_load_and_then_shows_it(win):
     win.load_case("dense_lines")
     assert win.busy and win.progress.isVisibleTo(win)
     assert "密集线" in win.canvas.busy_text
-    assert not win.btn_load.isEnabled()          # a second click cannot start a competing load
+    assert not win.cases.btn_load.isEnabled()          # a second click cannot start a competing load
     _settle(win)
     assert win.case.key == "dense_lines"
     assert win.progress.isHidden() and win.canvas.busy_text is None
-    assert win.btn_load.isEnabled()
+    assert win.cases.btn_load.isEnabled()
     assert win.canvas.contours
 
 
@@ -153,25 +153,25 @@ def test_a_load_in_flight_is_not_interrupted_by_another_request(win):
 
 
 def test_choosing_a_node_re_prints_the_layout_with_that_node(win):
-    from noviceopc.nodes import node_by_key
+    from noviceopc.process import node_by_key
     node = node_by_key("node_500")
-    win.cmb_node.setCurrentIndex(win.cmb_node.findData("node_500"))
+    win.params.cmb_node.setCurrentIndex(win.params.cmb_node.findData("node_500"))
     assert win.busy and "500 nm" in win.canvas.busy_text
     _settle(win)
     eng = win.canvas.engine
     assert eng.imager.wavelength == 436.0 and eng.grid.pixel == 48.0
-    assert win.sp_wavelength.value() == 436.0 and win.sp_n_image.value() == 1.0
-    assert win.cmb_node.currentData() == "node_500"
-    assert win.lbl_pitch.text() == f"{node.cutoff_pitch:.1f}"
+    assert win.params.sp_wavelength.value() == 436.0 and win.params.sp_n_image.value() == 1.0
+    assert win.params.cmb_node.currentData() == "node_500"
+    assert win.params.lbl_pitch.text() == f"{node.optics.cutoff_pitch:.1f}"
     assert win.canvas.frame is not None
     assert not win.canvas.contours          # g-line cannot resolve the 90 nm line of the case: that is the lesson
 
 
 def test_editing_the_optics_by_hand_drops_the_node_preset(win):
-    win.cmb_node.setCurrentIndex(win.cmb_node.findData("node_22"))
+    win.params.cmb_node.setCurrentIndex(win.params.cmb_node.findData("node_22"))
     _settle(win)
-    assert win.cmb_node.currentData() == "node_22"
+    assert win.params.cmb_node.currentData() == "node_22"
     assert win.canvas.contours
-    win.sp_na.setValue(win.sp_na.value() + 0.01)
-    assert win.cmb_node.currentData() == "custom"
-    assert win.canvas.engine.imager.na == pytest.approx(win.sp_na.value())
+    win.params.sp_na.setValue(win.params.sp_na.value() + 0.01)
+    assert win.params.cmb_node.currentData() == "custom"
+    assert win.canvas.engine.imager.na == pytest.approx(win.params.sp_na.value())

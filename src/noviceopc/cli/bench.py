@@ -1,4 +1,4 @@
-"""Benchmark of the drag-edge preview: per-frame latency while a fragment is being dragged."""
+"""``noviceopc bench``: per-frame latency of the drag-edge preview while a fragment is being dragged."""
 from __future__ import annotations
 
 import argparse
@@ -7,11 +7,11 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from .kernel.geometry import Polygon, rectangle
-from .kernel.optics import Imager, Source
-from .kernel.resist import ConstantThreshold
-from .preview import TIERS, PreviewEngine
-from .preview.quality import Quality
+from ..kernel.geometry import Polygon, rectangle
+from ..kernel.optics import Imager, Source
+from ..kernel.resist import ConstantThreshold
+from ..preview import TIERS, PreviewEngine
+from ..preview.quality import Quality
 
 WAVELENGTH = 193.0
 NA = 1.35

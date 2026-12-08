@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import math
 
-from .kernel.geometry import rectangle
-from .kernel.opc.common import ProcessModel, value_at
-from .kernel.optics import Grid, Imager
-from .kernel.resist import ConstantThreshold
+from ..kernel.geometry import rectangle
+from ..kernel.opc.common import ProcessModel, value_at
+from ..kernel.optics import Grid, Imager
+from ..kernel.resist import ConstantThreshold
 
 
 def _fft_friendly(n: int) -> int:
@@ -28,10 +28,10 @@ def _fft_friendly(n: int) -> int:
         n += 1
 
 
-def anchored_model(imager: Imager, cd: float, tone: str = "clear_field", shape: str = "line", pixel: float = 8.0,
-                   margin: float = 480.0) -> ProcessModel:
-    """Constant-threshold model whose threshold prints an ISOLATED `cd`-wide line (shape='line') or `cd` x `cd` hole
-    (shape='hole') at its drawn size."""
+def anchor_threshold(imager: Imager, cd: float, tone: str = "clear_field", shape: str = "line",
+                     pixel: float = 8.0) -> float:
+    """The constant threshold at which an ISOLATED `cd`-wide line (shape='line') or `cd` x `cd` hole (shape='hole')
+    prints at its drawn size."""
     kernel_nm = imager.kernel_nm or 8.0 * imager.wavelength / imager.na
     pad = 2 * (max(8, int(round(kernel_nm / pixel))) // 2)        # the anchor image is taken with the padded boundary
     width = cd + kernel_nm
@@ -41,11 +41,18 @@ def anchored_model(imager: Imager, cd: float, tone: str = "clear_field", shape: 
     grid = Grid(-nx * pixel / 2, -ny * pixel / 2, nx, ny, pixel)
     half = ny * pixel / 2 if shape == "line" else cd / 2
     image = imager.image([rectangle(-cd / 2, -half, cd / 2, half)], grid, tone=tone)
-    return ProcessModel(imager, ConstantThreshold(float(value_at(image, grid, cd / 2, 0.0))), tone, pixel, margin)
+    return float(value_at(image, grid, cd / 2, 0.0))
 
 
-def anchored_threshold(pm: ProcessModel) -> float:
-    """The threshold of a model built by :func:`anchored_model`, which is always a constant-threshold resist."""
+def anchored_model(imager: Imager, cd: float, tone: str = "clear_field", shape: str = "line", pixel: float = 8.0,
+                   margin: float = 480.0) -> ProcessModel:
+    """Constant-threshold process model whose threshold is :func:`anchor_threshold`."""
+    return ProcessModel(imager, ConstantThreshold(anchor_threshold(imager, cd, tone, shape, pixel)), tone, pixel,
+                        margin)
+
+
+def resist_threshold(pm: ProcessModel) -> float:
+    """The threshold of a model with a constant-threshold resist, which is what every anchored model has."""
     if not isinstance(pm.resist, ConstantThreshold):
         raise TypeError(f"expected a constant-threshold resist, got {type(pm.resist).__name__}")
     return pm.resist.threshold
