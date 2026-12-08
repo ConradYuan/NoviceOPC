@@ -1,7 +1,16 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 *.egg-info/
 build/
 dist/
 .venv/
+venv/
+
+# editor and OS noise
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
