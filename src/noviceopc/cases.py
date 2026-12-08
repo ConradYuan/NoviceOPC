@@ -7,10 +7,10 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
+from .anchor import anchored_model
 from .kernel.geometry import Polygon, rectangle
 from .kernel.opc.common import ProcessModel
 from .kernel.optics import Imager, Source
-from .kernel.resist import ConstantThreshold
 from .preview import STANDARD, PreviewEngine
 from .preview.quality import Quality
 
@@ -53,8 +53,7 @@ class Case:
 
     def process_model(self) -> ProcessModel:
         """Process model whose threshold makes the isolated anchor feature print at its drawn size."""
-        return ProcessModel.anchored(self.imager(), self.anchor_cd, self.tone, self.anchor_shape, self.pixel,
-                                     self.margin)
+        return anchored_model(self.imager(), self.anchor_cd, self.tone, self.anchor_shape, self.pixel, self.margin)
 
     def engine(self, quality: Quality = STANDARD) -> PreviewEngine:
         pm = self.process_model()
@@ -144,10 +143,3 @@ def prewarm(cases: Iterable[Case] | None = None, stop: Callable[[], bool] | None
 def engine_for(case: Case, quality: Quality = STANDARD) -> PreviewEngine:
     pm = cached_process_model(case)
     return PreviewEngine(case.target(), pm.imager, pm.resist, case.tone, case.pixel, case.margin, quality=quality)
-
-
-def anchored_threshold(pm: ProcessModel) -> float:
-    """The threshold of a model built by :meth:`Case.process_model`, which is always a constant-threshold resist."""
-    if not isinstance(pm.resist, ConstantThreshold):
-        raise TypeError(f"expected a constant-threshold resist, got {type(pm.resist).__name__}")
-    return pm.resist.threshold

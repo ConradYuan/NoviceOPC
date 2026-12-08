@@ -7,7 +7,8 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from .cases import CASES, Case, anchored_threshold, cached_process_model
+from .anchor import anchored_threshold
+from .cases import CASES, Case, cached_process_model
 from .kernel.opc.common import OPCOptions
 from .kernel.opc.engine import correct
 from .preview import STANDARD, PreviewEngine

@@ -150,3 +150,28 @@ def test_a_load_in_flight_is_not_interrupted_by_another_request(win):
     win.load_case("t_junction")                  # ignored: the first one is still on the worker
     _settle(win)
     assert win.case.key == "line_end"
+
+
+def test_choosing_a_node_re_prints_the_layout_with_that_node(win):
+    from noviceopc.nodes import node_by_key
+    node = node_by_key("node_500")
+    win.cmb_node.setCurrentIndex(win.cmb_node.findData("node_500"))
+    assert win.busy and "500 nm" in win.canvas.busy_text
+    _settle(win)
+    eng = win.canvas.engine
+    assert eng.imager.wavelength == 436.0 and eng.grid.pixel == 48.0
+    assert win.sp_wavelength.value() == 436.0 and win.sp_n_image.value() == 1.0
+    assert win.cmb_node.currentData() == "node_500"
+    assert win.lbl_pitch.text() == f"{node.cutoff_pitch:.1f}"
+    assert win.canvas.frame is not None
+    assert not win.canvas.contours          # g-line cannot resolve the 90 nm line of the case: that is the lesson
+
+
+def test_editing_the_optics_by_hand_drops_the_node_preset(win):
+    win.cmb_node.setCurrentIndex(win.cmb_node.findData("node_22"))
+    _settle(win)
+    assert win.cmb_node.currentData() == "node_22"
+    assert win.canvas.contours
+    win.sp_na.setValue(win.sp_na.value() + 0.01)
+    assert win.cmb_node.currentData() == "custom"
+    assert win.canvas.engine.imager.na == pytest.approx(win.sp_na.value())
