@@ -6,6 +6,9 @@ build-backend = "hatchling.build"
 name = "noviceopc"
 version = "0.1.0"
 description = "Interactive photolithography OPC simulator with drag-edge preview and a teaching guide"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES.md"]
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.26",
@@ -15,10 +18,27 @@ dependencies = [
     "contourpy>=1.2",
     "PySide6-Essentials>=6.6",
 ]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: Education",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Physics",
+]
 
 [project.optional-dependencies]
 plots = ["matplotlib>=3.8"]
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
+
+# [project.urls] is missing on purpose: fill it in once the repository has a remote. A wrong URL is worse than none.
 
 [project.scripts]
 noviceopc = "noviceopc.cli:main"

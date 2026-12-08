@@ -1,0 +1,167 @@
+# NoviceOPC
+
+光刻 OPC（Optical Proximity Correction，光学邻近效应修正）的交互式仿真器。输入光源参数、掩模参数和版图图形，输出衍射后的空中像与光刻胶印制轮廓；界面上可以直接用鼠标拖动边缘、实时看到修正效果。
+
+它想解决两件事：
+
+- **看得见的修正**。真实 OPC 软件把修正藏在迭代里。这里每拖动一段边缘，空中像、印制轮廓和每段碎片（fragment）的 EPE 读数都会实时更新——只重新光栅化掩模变化的那一小块，所以单帧可以做到几十毫秒。
+- **讲得清的物理**。内置六步教学向导、五个典型案例和一份中英术语表，把「为什么线端会回缩」「阈值是怎么定出来的」讲明白。
+
+物理内核来自 [LithoMask](https://github.com/AtharvSagare/LithoMask)（MIT 许可，固定在 v1.0.0），本项目在其之上重写了产品层：拖边预览、增量光栅化、工艺节点预设、教学向导和界面。
+
+## 快速开始
+
+### Windows：解压即用
+
+仓库根目录带了一组启动脚本，双击即可，不需要安装：
+
+| 文件 | 作用 |
+| --- | --- |
+| `noviceopc-gui.bat` | 打开图形界面 |
+| `noviceopc.bat` | 打开命令行（`noviceopc.bat nodes`、`noviceopc.bat demo` …） |
+
+脚本会依次探测能 `import numpy, scipy, shapely, contourpy, gdstk, PySide6` 的 Python 解释器（conda 的 `noviceopc` 环境、PATH 上的 `python`、`py -3`），找到第一个可用的就用它跑。`run.py` 是这层探测的跨平台实现，`.bat` 只是薄壳。想指定解释器，设环境变量 `NOVICEOPC_PYTHON`。
+
+### Linux / macOS
+
+```bash
+./noviceopc-gui.sh          # 图形界面
+./noviceopc.sh nodes        # 命令行
+```
+
+需要系统里有 Qt 运行库。Debian/Ubuntu 上：
+
+```bash
+sudo apt-get install libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+```
+
+### pip 安装
+
+```bash
+pip install noviceopc           # PyPI 发布后
+noviceopc gui                   # 命令行打开界面
+noviceopc-gui                   # 或者直接用这个入口
+```
+
+从源码装：
+
+```bash
+pip install -e ".[dev]"
+```
+
+## 三种使用方式
+
+### 1. 图形界面
+
+```bash
+noviceopc gui [--case KEY] [--lang zh|en]
+```
+
+| 操作 | 方式 |
+| --- | --- |
+| 移动边缘 | 左键拖动高亮的碎片；或选中后用方向键微调 1 nm（按住 Shift 5 nm） |
+| 缩放 / 平移 | 滚轮 / 中键或右键拖动 |
+| 画矩形 | 工具栏切到「画矩形」，在画布上拖一个框，版图就多一个图形 |
+| 自动修正一步 | 工具栏「自动修正一步」，或向导第 5 步 |
+| 换工艺节点 | 「参数」页第一行下拉，500 nm g 线到 22 nm EUV 共 10 套 |
+| 导入 / 导出 | 「打开 GDS…」读版图，「保存掩模为 GDS…」把当前修正后的掩模写出去 |
+
+右侧四个页签：
+
+- **向导**：六步，每步带一个按钮直接执行那一步（载入案例、抬高阈值、选中 EPE 最差的碎片、自动修正…）。
+- **参数**：波长、NA、光源形状（常规 / 环形 / 偶极 / 四极）、浸没折射率、离焦、光刻胶阈值；下面三行是算出来的量（最小可分辨线距、像素、仿真边距）。改了光学参数会按新的光学重新锚定阈值。
+- **案例**：五个教学版图（孤立线、密集线、线端、T 型结、接触孔）。
+- **术语**：中英对照。
+
+### 2. 命令行
+
+```bash
+noviceopc nodes                    # 列出 10 套工艺节点预设
+noviceopc nodes node_45            # 某一套的详情和锚定阈值
+noviceopc demo                     # 无头跑全部教学案例，并各做一次模型 OPC
+noviceopc demo dense_lines --no-opc
+noviceopc selftest                 # 物理自检（解析解对拍等）
+noviceopc bench --tiers draft,standard --repeats 20   # 拖边单帧耗时
+noviceopc gui --case contact --lang en
+```
+
+> `simulate` 和 `opc` 两个子命令还在计划里，目前调用会返回「not implemented yet」。要批处理版图请先用下面的库接口。
+
+### 3. 作为库
+
+`import noviceopc` 不会加载 Qt，也不加载数值栈，进程内不引入 GUI 依赖。
+
+```python
+from noviceopc.process import Optics, Recipe, node_by_key
+from noviceopc.preview import engine_for
+from noviceopc.kernel.geometry import rectangle
+from noviceopc.kernel.opc.common import OPCOptions
+from noviceopc.kernel.opc.engine import correct
+
+# 用 45 nm 浸没节点的扫描机，打印一条 45 nm 的孤立线
+node = node_by_key("node_45")
+recipe = node.recipe_for()
+target = [rectangle(-22.5, -300.0, 22.5, 300.0)]
+
+engine = engine_for(target, recipe)          # 阈值已按孤立线锚定
+frame = engine.render()
+print(frame.aerial.shape, frame.epe[:4])     # 空中像 / 每段碎片的 EPE（nm）
+
+# 手动拖一段边缘
+engine.set_delta(0, 6.0)
+frame = engine.render()
+
+# 或者交给模型 OPC 引擎
+result = correct(target, recipe.process_model(), OPCOptions())
+print(result.epe_before["rms"], "->", result.epe_after["rms"])
+```
+
+`Recipe` 是工艺的唯一描述：光学（`Optics`）、像素、边距、掩模明暗场、锚定特征尺寸。`Case` 是教学版图加它对应的 `Recipe`，`Node` 是某一代扫描机的 `Recipe` 模板——掩模明暗场和锚定图形属于版图而不属于节点，所以节点要配合案例才成为完整的 `Recipe`。
+
+## 物理模型
+
+- **成像**：标量 Abbe 部分相干成像。Hopkins 交叉传递系数（TCC）做 SOCS 核分解，预览时按质量档位只保留能量占比前几的核。
+- **清场归一化**：对 vendor 内核做了唯一一处改动——`Imager.image_from_transmission()` 除以 `clear_field_response()`。实空间核被裁剪到小于核域的网格时清场响应会掉到 0.98（193 nm / NA 1.35），除以它恢复 TCC(0,0)=1，且不增加 FFT。
+- **光刻胶**：恒定阈值（CTR）。阈值由「孤立线按画出来的尺寸印出来」锚定，锚定场按核域定尺寸——vendor 的 `ProcessModel.anchored` 固定用 2 µm 方阵，比 i 线 / g 线的核域（8λ/NA，5–10 µm）还窄，核会折回到锚定图形上，250 nm KrF 线因此得到 0.2578 而不是 0.2724。
+- **修正**：边缘碎片化 + EPE 反馈；`FragmentedLayout.build(deltas)` 就是拖边预览的钩子。内核里还预留了 MRC、SRAF、ILT 的接口。
+
+### 已知局限
+
+- **离焦相位的绝对符号未验证**。对实掩模 `I(+z) ≡ I(−z)` 是物理必然，强度上不可观测，只能靠 attPSM 或商用工具对拍。上游代码里就标着 `TODO-VERIFY`。
+- **相干照明下核截断近似本身有约 5.6% 的强度误差**（核按 J₁(x)/x 缓慢衰减）。部分相干源好得多；以后加相干模式要重测。
+- 标量模型：**没有**偏振、矢量成像、EUV 掩模三维效应。4× 缩倍、MEEF、过程窗口也尚未实现。
+- 预览场是周期边界，所以边距要保证场宽不小于一个核域；节点预设的 `margin` 就是为此设的。
+
+## 项目结构
+
+```
+src/noviceopc/
+  kernel/      vendor 的 LithoMask 内核（optics / resist / geometry / layout / opc），不做 lint 和类型检查
+  process/     工艺层：Recipe / Optics / Case / Node、节点与案例预设、锚定阈值。无 Qt
+  preview/     拖边预览：碎片↔屏幕映射、ROI 增量光栅化、三档质量、引擎工厂。无 Qt
+  cli/         每个子命令一个模块，惰性分发
+  gui/         Qt 前端：canvas（画布）、session（后台线程）、panels/（四个页签）、mainwindow（装配）
+run.py                    跨平台启动器（探测解释器）
+noviceopc.bat / .sh       薄壳，Windows / Linux-macOS 入口
+noviceopc-gui.bat / .sh   双击打开界面
+tests/                    pytest + ruff + mypy 门禁
+```
+
+依赖方向是单向的：`kernel` ← `process` ← `preview` ← {`cli`, `gui`}。`process` 和 `preview` 都不导入 Qt，所以 `noviceopc demo`、`noviceopc nodes` 和测试都能无头跑同一批数据。
+
+## 开发
+
+```bash
+pip install -e ".[dev]"
+python -m noviceopc selftest          # 物理自检
+python -m pytest -q                   # 含 ruff 与 mypy 门禁（tests/test_static.py）
+python -m noviceopc bench             # 拖边单帧耗时
+```
+
+拖边预览的预算是单帧 100 ms。在开发机上（5 线 / pitch 180 / 宽 90 / 长 1000 / pixel 8 / margin 480，193 nm NA 1.35 环形照明）实测 p95：draft 34 ms、standard 66 ms、high 1480 ms。`high` 档用 `padded` 边界，帧耗时约为 standard 的 20 倍，只在松手后和导出时用。三档只在 `energy / supersample / boundary` 上区分，不动 `pixel`——换像素会让核缓存失效并触发整场重光栅化。
+
+改代码时注意 PySide6 6.12 的 stub 只认**作用域枚举**（`Qt.MouseButton.LeftButton`、`Qt.PenStyle.DashLine`、`QDockWidget.DockWidgetFeature.*` …），不认旧式无作用域名。
+
+## 许可
+
+NoviceOPC 自身 MIT 许可，见 [`LICENSE`](LICENSE)。第三方许可见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)：LithoMask（MIT，随源码内置）、PySide6（LGPL-3.0）、NumPy / SciPy / Shapely / contourpy（BSD-3）、gdstk（BSL-1.0）。
