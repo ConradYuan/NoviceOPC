@@ -18,6 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 plots = ["matplotlib>=3.8"]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
 
 [project.scripts]
 noviceopc = "noviceopc.cli:main"
@@ -30,3 +31,18 @@ packages = ["src/noviceopc"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+# the vendored LithoMask kernel is kept byte-identical to upstream, so it is not linted
+extend-exclude = ["src/noviceopc/kernel"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+# same reason as above: the vendored kernel is not ours to annotate
+exclude = "^src/noviceopc/kernel/"

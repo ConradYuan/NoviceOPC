@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional, Tuple
 
 import numpy as np
 
@@ -13,8 +12,8 @@ from ..kernel.opc.fragments import FragmentedLayout
 class ViewTransform:
     """World (nm) <-> screen (px). Screen y grows downwards, so the y axis is flipped."""
     scale: float                                   # screen px per nm
-    world_anchor: Tuple[float, float]              # world point pinned to screen_anchor
-    screen_anchor: Tuple[float, float]
+    world_anchor: tuple[float, float]              # world point pinned to screen_anchor
+    screen_anchor: tuple[float, float]
 
     def to_screen(self, pts) -> np.ndarray:
         p = np.asarray(pts, float)
@@ -42,7 +41,7 @@ def fragment_segments(fl: FragmentedLayout, deltas) -> np.ndarray:
     return out
 
 
-def hit_test(segments: np.ndarray, view: ViewTransform, cursor, tolerance_px: float = 6.0) -> Optional[int]:
+def hit_test(segments: np.ndarray, view: ViewTransform, cursor, tolerance_px: float = 6.0) -> int | None:
     """Index of the fragment whose screen segment is nearest to `cursor` (px) within the tolerance, else None."""
     seg = view.to_screen(segments)
     a, b = seg[:, 0], seg[:, 1]

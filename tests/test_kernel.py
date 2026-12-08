@@ -8,5 +8,5 @@ def test_clear_field_is_one_on_a_grid_smaller_than_the_kernel_domain():
     response to 0.98 before Imager.image_from_transmission() was normalised by Kernels.clear_field_response()."""
     im = Imager(wavelength=193.0, na=1.35, source=Source.annular(0.6, 0.8), energy=0.95)
     assert im.kernels(4.0).nk > 256
-    I = im.image_from_transmission(np.ones((256, 256), dtype=complex), 4.0, boundary="periodic")
-    assert np.max(np.abs(I - 1.0)) < 1e-12
+    img = im.image_from_transmission(np.ones((256, 256), dtype=complex), 4.0, boundary="periodic")
+    assert np.max(np.abs(img - 1.0)) < 1e-12

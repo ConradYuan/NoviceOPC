@@ -7,8 +7,8 @@ cached by the Imager, so a frame costs one mask FFT plus one inverse FFT per ker
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 from shapely.ops import unary_union
@@ -21,7 +21,7 @@ from ..kernel.resist import ResistModel
 from .quality import STANDARD, Quality
 from .raster import rasterize_block
 
-Block = Tuple[int, int, int, int]
+Block = tuple[int, int, int, int]
 
 
 @dataclass
@@ -30,13 +30,13 @@ class Frame:
     field: np.ndarray                 # resist field; printed where field >= level
     grid: Grid
     level: float
-    mask: List[Polygon]               # mask polygons the frame was computed from
+    mask: list[Polygon]               # mask polygons the frame was computed from
     epe: np.ndarray                  # per fragment, nm, measured at the unshifted target edge
-    block: Optional[Block]           # pixel block that was re-rasterised; None = whole field
+    block: Block | None           # pixel block that was re-rasterised; None = whole field
     seconds: float
 
 
-def _tone_transmissions(tone: str) -> Tuple[float, float]:
+def _tone_transmissions(tone: str) -> tuple[float, float]:
     return (0.0, 1.0) if tone == "clear_field" else (1.0, 0.0)
 
 
@@ -44,7 +44,7 @@ class PreviewEngine:
     """Drag-edge preview: fragment deltas in, aerial image and per-fragment EPE out."""
 
     def __init__(self, target: Sequence[Polygon], imager: Imager, resist: ResistModel, tone: str = "clear_field",
-                 pixel: float = 8.0, margin: float = 480.0, fragments: Optional[FragmentOptions] = None,
+                 pixel: float = 8.0, margin: float = 480.0, fragments: FragmentOptions | None = None,
                  quality: Quality = STANDARD, search: float = 150.0):
         self.target = list(target)
         self.search = search
@@ -53,8 +53,8 @@ class PreviewEngine:
         self.fl: FragmentedLayout = fragment_polygons(self.target, self._frag_opts)
         self.grid: Grid = self.pm.grid_for(self.fl.polys)
         self.deltas = np.zeros(len(self.fl.frags))
-        self._mask: Optional[List[Polygon]] = None
-        self._t: Optional[np.ndarray] = None
+        self._mask: list[Polygon] | None = None
+        self._t: np.ndarray | None = None
         self._quality = quality
         self.imager.energy = quality.energy
 
@@ -99,7 +99,7 @@ class PreviewEngine:
 
     def render(self) -> Frame:
         t0 = time.perf_counter()
-        mask = self.fl.build(self.deltas)
+        mask = self.fl.build(self.deltas.tolist())
         block = self._changed_block(mask)
         fg, bg = _tone_transmissions(self.pm.tone)
         if self._t is None or block is None:
@@ -118,7 +118,7 @@ class PreviewEngine:
                           self.pm.inside_feature, self.search)
         return Frame(aerial, field, self.grid, level, mask, epe, block, time.perf_counter() - t0)
 
-    def _changed_block(self, mask: List[Polygon]) -> Optional[Block]:
+    def _changed_block(self, mask: list[Polygon]) -> Block | None:
         """Pixel block covering the symmetric difference between the previous and the new mask; None when there is no
         previous mask to compare against."""
         if self._mask is None:

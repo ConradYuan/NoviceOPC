@@ -1,23 +1,39 @@
 """Main window: canvas, teaching guide, parameters, case library, glossary."""
 from __future__ import annotations
 
-from typing import Dict, List, Optional
-
 import numpy as np
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import (QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout, QLabel, QListWidget,
-                               QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
-                               QTabWidget, QTextBrowser, QToolBar, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QDockWidget,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QTextBrowser,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .. import __version__
-from ..cases import CASES, Case, case_by_key, engine_for
+from ..cases import CASES, Case, anchored_threshold, case_by_key, engine_for
 from ..kernel.geometry import Polygon
 from ..kernel.layout import Library
 from ..kernel.opc.common import ProcessModel
 from ..kernel.optics import Imager, Source
 from ..kernel.resist import ConstantThreshold
-from ..preview import TIERS
+from ..preview import TIERS, PreviewEngine
 from .canvas import MAX_BIAS, PreviewCanvas
 from .guide import GLOSSARY, STEPS
 from .i18n import LANGUAGES, language, set_language, tr
@@ -31,7 +47,7 @@ class MainWindow(QMainWindow):
     def __init__(self, case_key: str = "isolated_line", lang: str = "zh"):
         super().__init__()
         set_language(lang)
-        self.case: Optional[Case] = None
+        self.case: Case | None = None
         self.canvas = PreviewCanvas(self)
         self.setCentralWidget(self.canvas)
         self.canvas.frameRendered.connect(self._on_frame)
@@ -117,8 +133,9 @@ class MainWindow(QMainWindow):
         self._build_glossary_tab()
         dock = QDockWidget(self)
         dock.setWidget(self.tabs)
-        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
-        self.addDockWidget(Qt.RightDockWidgetArea, dock)
+        dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable
+                         | QDockWidget.DockWidgetFeature.DockWidgetFloatable)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
         self._dock = dock
 
     def _build_guide_tab(self) -> None:
@@ -147,7 +164,7 @@ class MainWindow(QMainWindow):
     def _build_params_tab(self) -> None:
         w = QWidget(self.tabs)
         form = QFormLayout(w)
-        self._param_labels: Dict[str, QLabel] = {}
+        self._param_labels: dict[str, QLabel] = {}
 
         def spin(lo, hi, step, dec):
             s = QDoubleSpinBox(w)
@@ -212,7 +229,7 @@ class MainWindow(QMainWindow):
     def _build_glossary_tab(self) -> None:
         self.tbl_glossary = QTableWidget(len(GLOSSARY), 2, self.tabs)
         self.tbl_glossary.verticalHeader().setVisible(False)
-        self.tbl_glossary.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tbl_glossary.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tbl_glossary.setWordWrap(True)
         self.tabs.addTab(self.tbl_glossary, "")
 
@@ -230,7 +247,7 @@ class MainWindow(QMainWindow):
     def retranslate(self) -> None:
         lang = language()
         self.setWindowTitle(tr("app.title"))
-        for menu, key in zip(self._menus, ("menu.file", "menu.view", "menu.help")):
+        for menu, key in zip(self._menus, ("menu.file", "menu.view", "menu.help"), strict=True):
             menu.setTitle(tr(key))
         for act, key in [(self.act_open, "action.open_gds"), (self.act_save, "action.save_mask"),
                          (self.act_quit, "action.quit"), (self.act_fit, "action.fit"),
@@ -267,6 +284,14 @@ class MainWindow(QMainWindow):
         self._update_status()
 
     # ------------------------------------------------------------------ cases and parameters
+    def _eng(self) -> PreviewEngine:
+        return self.canvas._eng()
+
+    def _case(self) -> Case:
+        if self.case is None:
+            raise RuntimeError("no case loaded")
+        return self.case
+
     def load_case(self, key: str) -> None:
         self.case = case_by_key(key)
         engine = engine_for(self.case, TIERS[self.cmb_quality.currentData()])
@@ -274,8 +299,8 @@ class MainWindow(QMainWindow):
         self._sync_params()
         self.canvas.render_now()
 
-    def _set_target(self, polys: List[Polygon]) -> None:
-        eng = self.canvas.engine
+    def _set_target(self, polys: list[Polygon]) -> None:
+        eng = self._eng()
         grid = eng.pm.grid_for(polys)
         if grid.nx * grid.ny > MAX_GRID_PIXELS:
             QMessageBox.warning(self, tr("action.open_gds"),
@@ -287,7 +312,7 @@ class MainWindow(QMainWindow):
         self.canvas.render_now()
 
     def _sync_params(self) -> None:
-        eng, case = self.canvas.engine, self.case
+        eng = self._eng()
         src = eng.imager.source
         for w in (self.sp_wavelength, self.sp_na, self.sp_sigma_in, self.sp_sigma_out, self.sp_defocus,
                   self.sp_threshold, self.cmb_source):
@@ -298,7 +323,7 @@ class MainWindow(QMainWindow):
         self.sp_sigma_in.setValue(src.sigma_in)
         self.sp_sigma_out.setValue(src.sigma_out if src.kind != "conventional" else src.sigma)
         self.sp_defocus.setValue(eng.imager.defocus_nm)
-        self.sp_threshold.setValue(eng.pm.resist.threshold)
+        self.sp_threshold.setValue(anchored_threshold(eng.pm))
         self.lbl_pixel.setText(f"{eng.grid.pixel:g}")
         self.lbl_margin.setText(f"{eng.pm.margin:g}")
         for w in (self.sp_wavelength, self.sp_na, self.sp_sigma_in, self.sp_sigma_out, self.sp_defocus,
@@ -317,27 +342,26 @@ class MainWindow(QMainWindow):
         return Source.quasar(s_in, s_out)
 
     def _on_optics_changed(self) -> None:
-        eng = self.canvas.engine
-        eng.set_imager(Imager(self.sp_wavelength.value(), self.sp_na.value(), self._source(),
-                              self.sp_defocus.value()))
+        self._eng().set_imager(Imager(self.sp_wavelength.value(), self.sp_na.value(), self._source(),
+                                      self.sp_defocus.value()))
         self.canvas.request_render()
         self._anchor_timer.start()          # the anchored threshold is only valid for the optics it was computed with
 
     def _on_threshold_changed(self) -> None:
-        self.canvas.engine.set_resist(ConstantThreshold(self.sp_threshold.value()))
+        self._eng().set_resist(ConstantThreshold(self.sp_threshold.value()))
         self.canvas.request_render()
 
     def _reanchor(self) -> None:
         self._anchor_timer.stop()
-        eng, case = self.canvas.engine, self.case
+        eng, case = self._eng(), self._case()
         self.statusBar().showMessage(tr("param.anchoring"))
         pm = ProcessModel.anchored(eng.imager, case.anchor_cd, case.tone, case.anchor_shape, eng.grid.pixel,
                                    eng.pm.margin)
-        self.sp_threshold.setValue(pm.resist.threshold)        # triggers _on_threshold_changed
+        self.sp_threshold.setValue(anchored_threshold(pm))        # triggers _on_threshold_changed
         self.statusBar().clearMessage()
 
     def _on_quality(self) -> None:
-        self.canvas.engine.set_quality(TIERS[self.cmb_quality.currentData()])
+        self._eng().set_quality(TIERS[self.cmb_quality.currentData()])
         self.canvas.request_render()
 
     def _on_language(self) -> None:
@@ -354,7 +378,8 @@ class MainWindow(QMainWindow):
         self.guide_index = int(np.clip(index, 0, len(STEPS) - 1))
         step = STEPS[self.guide_index]
         lang = language()
-        self.lbl_step.setText(f"{step.title[lang]}    ({tr('guide.step').format(n=self.guide_index + 1, total=len(STEPS))})")
+        counter = tr("guide.step").format(n=self.guide_index + 1, total=len(STEPS))
+        self.lbl_step.setText(f"{step.title[lang]}    ({counter})")
         self.txt_guide.setHtml(step.body[lang])
         self.btn_do.setText(step.action[lang])
         self.btn_prev.setEnabled(self.guide_index > 0)
@@ -383,13 +408,12 @@ class MainWindow(QMainWindow):
         self.act_draw.setChecked(mode == "draw")
 
     def reset_corrections(self) -> None:
-        eng = self.canvas.engine
-        eng.deltas[:] = 0.0
+        self._eng().deltas[:] = 0.0
         self.canvas.request_render()
 
     def auto_step(self) -> None:
         """One EPE-feedback iteration on every fragment: move the mask edge against the placement error."""
-        eng, frame = self.canvas.engine, self.canvas.frame
+        eng, frame = self._eng(), self.canvas.frame
         if frame is None:
             return
         eng.deltas = np.clip(eng.deltas - AUTO_GAIN * frame.epe, -MAX_BIAS, MAX_BIAS)
@@ -405,7 +429,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, tr("action.open_gds"), tr("msg.open_failed").format(path=path, error=exc))
             return
         if not polys:
-            QMessageBox.warning(self, tr("action.open_gds"), tr("msg.open_failed").format(path=path, error="no polygons"))
+            QMessageBox.warning(self, tr("action.open_gds"),
+                                tr("msg.open_failed").format(path=path, error="no polygons"))
             return
         self._set_target(polys)
 

@@ -4,29 +4,30 @@ No Qt here. Every case anchors its resist threshold on an isolated line (or hole
 size of that reference feature equals the drawn size and the EPE of everything else is a fair 'how far off is it'."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Tuple
 
 from .kernel.geometry import Polygon, rectangle
 from .kernel.opc.common import ProcessModel
 from .kernel.optics import Imager, Source
+from .kernel.resist import ConstantThreshold
 from .preview import STANDARD, PreviewEngine
 from .preview.quality import Quality
 
-Text = Dict[str, str]          # {'zh': ..., 'en': ...}
+Text = dict[str, str]          # {'zh': ..., 'en': ...}
 
 
-def _lines(n: int, pitch: float, width: float, length: float) -> List[Polygon]:
+def _lines(n: int, pitch: float, width: float, length: float) -> list[Polygon]:
     x0 = -0.5 * (n - 1) * pitch - width / 2
     return [rectangle(x0 + i * pitch, -length / 2, x0 + i * pitch + width, length / 2) for i in range(n)]
 
 
-def _line_end_gap(width: float, length: float, gap: float) -> List[Polygon]:
+def _line_end_gap(width: float, length: float, gap: float) -> list[Polygon]:
     return [rectangle(-width / 2, -length - gap / 2, width / 2, -gap / 2),
             rectangle(-width / 2, gap / 2, width / 2, length + gap / 2)]
 
 
-def _t_junction(width: float, arm: float, stem: float) -> List[Polygon]:
+def _t_junction(width: float, arm: float, stem: float) -> list[Polygon]:
     return [rectangle(-arm, -width / 2, arm, width / 2),
             rectangle(-width / 2, -stem, width / 2, -width / 2)]
 
@@ -36,7 +37,7 @@ class Case:
     key: str
     title: Text
     summary: Text
-    target: Callable[[], List[Polygon]]
+    target: Callable[[], list[Polygon]]
     source: Source
     tone: str = "clear_field"
     na: float = 1.35
@@ -60,7 +61,7 @@ class Case:
         return PreviewEngine(self.target(), pm.imager, pm.resist, self.tone, self.pixel, self.margin, quality=quality)
 
 
-CASES: List[Case] = [
+CASES: list[Case] = [
     Case("isolated_line",
          {"zh": "孤立线", "en": "Isolated line"},
          {"zh": "一条 90 nm 的孤立线。离最近的邻居很远，所以边缘只受光学衍射影响——先在这里理解空中像和阈值。",
@@ -71,8 +72,8 @@ CASES: List[Case] = [
     Case("dense_lines",
          {"zh": "密集线", "en": "Dense lines"},
          {"zh": "5 条线、pitch 180 nm。相邻线条的衍射互相干涉，线宽会随位置变化——这是 OPC 最典型的场景。",
-          "en": "Five lines at 180 nm pitch. Neighbouring diffraction orders interfere, so the printed width depends on "
-                "position -- the classic OPC situation."},
+          "en": "Five lines at 180 nm pitch. Neighbouring diffraction orders interfere, so the printed width depends "
+                "on position -- the classic OPC situation."},
          lambda: _lines(5, 180.0, 90.0, 1000.0),
          Source.annular(0.6, 0.8)),
     Case("line_end",
@@ -99,8 +100,8 @@ CASES: List[Case] = [
          tone="dark_field", anchor_cd=150.0, anchor_shape="hole"),
 ]
 
-_BY_KEY: Dict[str, Case] = {c.key: c for c in CASES}
-_ANCHOR_CACHE: Dict[Tuple, ProcessModel] = {}
+_BY_KEY: dict[str, Case] = {c.key: c for c in CASES}
+_ANCHOR_CACHE: dict[tuple, ProcessModel] = {}
 
 
 def case_by_key(key: str) -> Case:
@@ -121,3 +122,10 @@ def cached_process_model(case: Case) -> ProcessModel:
 def engine_for(case: Case, quality: Quality = STANDARD) -> PreviewEngine:
     pm = cached_process_model(case)
     return PreviewEngine(case.target(), pm.imager, pm.resist, case.tone, case.pixel, case.margin, quality=quality)
+
+
+def anchored_threshold(pm: ProcessModel) -> float:
+    """The threshold of a model built by :meth:`Case.process_model`, which is always a constant-threshold resist."""
+    if not isinstance(pm.resist, ConstantThreshold):
+        raise TypeError(f"expected a constant-threshold resist, got {type(pm.resist).__name__}")
+    return pm.resist.threshold

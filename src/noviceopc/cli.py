@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import List, Optional
 
 from . import __version__
 
@@ -17,7 +16,7 @@ COMMANDS = {
 }
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="noviceopc", description="Interactive photolithography OPC simulator.")
     parser.add_argument("--version", action="version", version=f"noviceopc {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="<command>")

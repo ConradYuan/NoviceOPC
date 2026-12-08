@@ -2,9 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
 
-Text = Dict[str, str]
+Text = dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -15,7 +14,7 @@ class Step:
     kind: str                    # what the button does, interpreted by the main window
 
 
-STEPS: List[Step] = [
+STEPS: list[Step] = [
     Step({"zh": "1. 成像系统决定分辨率",
           "en": "1. The imaging system sets the resolution"},
          {"zh": "光刻机能印多细的线，取决于三个数：波长 λ、数值孔径 NA、光源形状（相干因子 σ）。"
@@ -28,8 +27,8 @@ STEPS: List[Step] = [
           "en": "2. From layout to aerial image"},
          {"zh": "掩模上的图形经过衍射，在晶圆上形成一张强度图——空中像。背景越亮、线条越暗（明场掩模）。"
                 "它不是二值的：边缘是渐变的，这正是光学邻近效应（OPE）的来源。",
-          "en": "The mask pattern diffracts into an intensity image on the wafer -- the aerial image. It is not binary: "
-                "edges are graded, and that is where optical proximity effects come from."},
+          "en": "The mask pattern diffracts into an intensity image on the wafer -- the aerial image. It is not "
+                "binary: edges are graded, and that is where optical proximity effects come from."},
          {"zh": "载入孤立线案例", "en": "Load the isolated-line case"}, "case:isolated_line"),
     Step({"zh": "3. 阈值把强度图变成图形",
           "en": "3. The threshold turns intensity into shapes"},
@@ -51,8 +50,8 @@ STEPS: List[Step] = [
          {"zh": "用鼠标左键拖动高亮的边缘，或者用方向键微调。空中像和 EPE 读数会实时更新——掩模只改动了一小块，"
                 "所以每一帧只重新光栅化那一块。也可以让程序按 EPE 反馈自动走一步。",
           "en": "Left-drag the highlighted edge, or nudge it with the arrow keys. The aerial image and the EPE readout "
-                "update live: only the changed part of the mask is re-rasterised. You can also let the program take one "
-                "EPE-feedback step."},
+                "update live: only the changed part of the mask is re-rasterised. You can also let the program take "
+                "one EPE-feedback step."},
          {"zh": "自动修正一步", "en": "Auto-correct one step"}, "auto"),
     Step({"zh": "6. 收敛、规则与下一步",
           "en": "6. Convergence, rules and what comes next"},
@@ -67,22 +66,26 @@ STEPS: List[Step] = [
 ]
 
 # (term, meaning)
-GLOSSARY: List[Tuple[Text, Text]] = [
+GLOSSARY: list[tuple[Text, Text]] = [
     ({"zh": "空中像 aerial image", "en": "Aerial image"},
      {"zh": "掩模衍射后在晶圆平面上的光强分布，尚未经过光刻胶。",
       "en": "The intensity distribution in the wafer plane after the mask diffracts, before the resist."}),
     ({"zh": "数值孔径 NA", "en": "Numerical aperture"},
      {"zh": "透镜收集衍射光的能力，NA 越大分辨率越高、景深越浅。",
-      "en": "How much of the diffracted light the lens collects; larger NA means better resolution and less depth of focus."}),
+      "en": "How much of the diffracted light the lens collects; larger NA means better resolution and less depth "
+            "of focus."}),
     ({"zh": "相干因子 σ", "en": "Coherence factor σ"},
      {"zh": "光源在瞳孔中的归一化半径。σ 接近 0 是相干照明（对比度高），接近 1 是接近非相干。",
-      "en": "The source radius normalised to the pupil. σ near 0 is coherent (high contrast), σ near 1 nearly incoherent."}),
+      "en": "The source radius normalised to the pupil. σ near 0 is coherent (high contrast), σ near 1 nearly "
+            "incoherent."}),
     ({"zh": "光刻胶阈值", "en": "Resist threshold"},
      {"zh": "把空中像变成印制图形的强度门限。恒定阈值模型（CTR）里它是一个数。",
-      "en": "The intensity level that turns the aerial image into a printed shape; a single number in the constant-threshold model."}),
+      "en": "The intensity level that turns the aerial image into a printed shape; a single number in the "
+            "constant-threshold model."}),
     ({"zh": "边缘放置误差 EPE", "en": "Edge placement error"},
      {"zh": "印制轮廓到目标边的带符号距离，正值=印大了，负值=印小了。",
-      "en": "Signed distance from the printed contour to the target edge; positive = printed too large, negative = too small."}),
+      "en": "Signed distance from the printed contour to the target edge; positive = printed too large, negative = "
+            "too small."}),
     ({"zh": "碎片 fragment", "en": "Fragment"},
      {"zh": "目标边被切开后的一段，可以沿法线独立移动，是 OPC 修正的最小单位。",
       "en": "A piece of a target edge that can move along its normal independently; the unit of OPC correction."}),
@@ -94,7 +97,8 @@ GLOSSARY: List[Tuple[Text, Text]] = [
       "en": "Bars too small to print that only improve the aerial image of the main features."}),
     ({"zh": "逆光刻 ILT", "en": "Inverse lithography technology"},
      {"zh": "把掩模当作优化变量，直接求「印出来正好是目标」的掩模。",
-      "en": "Treating the mask as the optimisation variable and solving directly for the mask that prints the target."}),
+      "en": "Treating the mask as the optimisation variable and solving directly for the mask that prints the "
+            "target."}),
     ({"zh": "掩模规则 MRC", "en": "Mask rule check"},
      {"zh": "掩模制造的限制：最小线宽、最小间距、相邻碎片的最大 jog 长度。",
       "en": "Mask-making limits: minimum width, minimum space, and the largest jog between neighbouring fragments."}),
@@ -108,5 +112,5 @@ def step_count() -> int:
     return len(STEPS)
 
 
-def step_at(index: int) -> Optional[Step]:
+def step_at(index: int) -> Step | None:
     return STEPS[index] if 0 <= index < len(STEPS) else None

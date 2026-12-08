@@ -10,8 +10,17 @@ import pytest
 from noviceopc.kernel.geometry import rectangle
 from noviceopc.kernel.optics import Grid, Imager, Source, rasterize_coverage
 from noviceopc.kernel.resist import ConstantThreshold
-from noviceopc.preview import (DRAFT, HIGH, STANDARD, PreviewEngine, ViewTransform, drag_delta, fragment_segments,
-                               hit_test, rasterize_block)
+from noviceopc.preview import (
+    DRAFT,
+    HIGH,
+    STANDARD,
+    PreviewEngine,
+    ViewTransform,
+    drag_delta,
+    fragment_segments,
+    hit_test,
+    rasterize_block,
+)
 
 
 def _grid() -> Grid:

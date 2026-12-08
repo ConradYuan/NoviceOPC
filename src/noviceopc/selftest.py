@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, List, Tuple
 
 import numpy as np
 from scipy.special import erf
@@ -43,28 +43,29 @@ def _binary(rng: np.random.Generator, n: int) -> np.ndarray:
 # ======================================================================================
 # 1. clear field
 # ======================================================================================
-def check_clear_field() -> Tuple[bool, str]:
-    """An all-clear mask must image to I = 1 for every source, aberration set and grid, including a grid smaller than the
-    kernel domain (where the real-space kernels get cropped)."""
+def check_clear_field() -> tuple[bool, str]:
+    """An all-clear mask must image to I = 1 for every source, aberration set and grid, including a grid smaller than
+    the kernel domain (where the real-space kernels get cropped)."""
     worst = 0.0
     sources = (Source.annular(0.6, 0.8), Source.quasar(0.5, 0.9), Source.conventional(0.8))
-    aberrations = ({}, {"coma_x": 0.05, "astig45": 0.02, "spherical": 0.03}, {"trefoil_y": 0.01, "coma_y": -0.02})
+    aberrations: tuple[dict[str, float], ...] = ({}, {"coma_x": 0.05, "astig45": 0.02, "spherical": 0.03},
+                                              {"trefoil_y": 0.01, "coma_y": -0.02})
     for src in sources:
         for ab in aberrations:
             im = Imager(wavelength=LAMBDA, na=NA, source=src, aberrations=ab, defocus_nm=40.0, energy=0.95)
             for shape, boundary in (((256, 256), "periodic"), ((256, 256), "padded"), ((384, 384), "periodic")):
-                I = im.image_from_transmission(np.ones(shape, dtype=complex), 4.0, boundary=boundary)
-                worst = max(worst, float(np.max(np.abs(I - 1.0))))
+                img = im.image_from_transmission(np.ones(shape, dtype=complex), 4.0, boundary=boundary)
+                worst = max(worst, float(np.max(np.abs(img - 1.0))))
     im = Imager(wavelength=LAMBDA, na=NA, source=Source.annular(0.6, 0.8), energy=0.99)   # cropped-kernel regression
-    I = im.image_from_transmission(np.ones((256, 256), dtype=complex), 4.0, boundary="periodic")
-    worst = max(worst, float(np.max(np.abs(I - 1.0))))
+    img = im.image_from_transmission(np.ones((256, 256), dtype=complex), 4.0, boundary="periodic")
+    worst = max(worst, float(np.max(np.abs(img - 1.0))))
     return worst < 1e-9, f"max |I - 1| = {worst:.2e} over 28 configurations"
 
 
 # ======================================================================================
 # 2. SOCS vs brute-force Abbe
 # ======================================================================================
-def check_socs_vs_abbe() -> Tuple[bool, str]:
+def check_socs_vs_abbe() -> tuple[bool, str]:
     """Full-rank SOCS on a grid equal to the kernel domain must reproduce the direct source-point summation."""
     pixel, n = 8.0, 100
     im = _imager(Source.annular(0.6, 0.8), n * pixel, pixel)
@@ -84,21 +85,21 @@ def _coherent_edge_periodic(n: int, pixel: float, kernel_nm: float):
     im = _imager(Source.conventional(0.0), kernel_nm, pixel)
     t = np.zeros((n, n), dtype=complex)
     t[:, n // 2:] = 1.0
-    I = im.image_from_transmission(t, pixel, boundary="periodic")[0]
+    img = im.image_from_transmission(t, pixel, boundary="periodic")[0]
     x = (np.arange(n) + 0.5) * pixel
     K = int(math.floor(NA / LAMBDA * L))
     amp = np.full(n, 0.5)
     for k in range(1, K + 1, 2):
         amp -= 2.0 / math.pi * np.sin(2.0 * math.pi * k * x / L) / k
-    return x, I, amp ** 2
+    return x, img, amp ** 2
 
 
-def check_coherent_edge() -> Tuple[bool, str]:
+def check_coherent_edge() -> tuple[bool, str]:
     """Coherent (point source) image of a step edge against the analytic Fourier series of the periodic step.
     Exact configuration (grid == kernel domain), then a 4x larger grid where the kernels are zero-padded - there the
     residual is the kernel-truncation approximation itself (a coherent kernel decays like J1(x)/x), not a code error."""
-    _, I, ref = _coherent_edge_periodic(256, 4.0, 1024.0)
-    exact = float(np.max(np.abs(I - ref)))
+    _, img, ref = _coherent_edge_periodic(256, 4.0, 1024.0)
+    exact = float(np.max(np.abs(img - ref)))
     _, I4, ref4 = _coherent_edge_periodic(1024, 4.0, 1024.0)
     trunc = float(np.max(np.abs(I4 - ref4)))
     ok = exact < 1e-3 and trunc < 0.1
@@ -118,7 +119,7 @@ def _grating_modulation(n: int, pixel: float, period_px: int) -> float:
     return float((row.max() - row.min()) / (row.max() + row.min()))
 
 
-def check_resolution_cutoff() -> Tuple[bool, str]:
+def check_resolution_cutoff() -> tuple[bool, str]:
     """A 1:1 grating cannot modulate below pitch = lambda / (NA (1 + sigma_out)); above it the modulation is large."""
     n, pixel = 144, 4.0
     src = Source.annular(0.6, 0.8)
@@ -132,7 +133,7 @@ def check_resolution_cutoff() -> Tuple[bool, str]:
 # ======================================================================================
 # 5. defocus
 # ======================================================================================
-def check_defocus() -> Tuple[bool, str]:
+def check_defocus() -> tuple[bool, str]:
     """z = 0 must equal no defocus, I(+z) must equal I(-z) for a real mask (conjugating an even pupil leaves the
     intensity unchanged), and the phase must be the exact high-NA form n z (cos(theta) - 1) / lambda, which reduces to
     the paraxial -z lambda f^2 / (2 n) at small NA. The absolute sign of z stays unobservable for real masks."""
@@ -169,7 +170,7 @@ def check_defocus() -> Tuple[bool, str]:
 # ======================================================================================
 # 6. mirror symmetry
 # ======================================================================================
-def check_mirror_symmetry() -> Tuple[bool, str]:
+def check_mirror_symmetry() -> tuple[bool, str]:
     """An even pupil and an even source give a mirror-symmetric image of a mirror-symmetric mask."""
     n, pixel = 120, 4.0
     im = _imager(Source.annular(0.6, 0.8), n * pixel, pixel)
@@ -183,7 +184,7 @@ def check_mirror_symmetry() -> Tuple[bool, str]:
 # ======================================================================================
 # 7. resist diffusion
 # ======================================================================================
-def check_resist_diffusion() -> Tuple[bool, str]:
+def check_resist_diffusion() -> tuple[bool, str]:
     """A Gaussian diffusion of a step must give the error-function profile 0.5 (1 + erf(x / (sigma sqrt(2))))."""
     n, pixel, sigma = 400, 2.0, 40.0
     edge = n * pixel / 2.0
@@ -199,7 +200,7 @@ def check_resist_diffusion() -> Tuple[bool, str]:
 # ======================================================================================
 # 8. 4x demagnification
 # ======================================================================================
-def check_demagnification() -> Tuple[bool, str]:
+def check_demagnification() -> tuple[bool, str]:
     """Simulating a mask at 4x with lambda scaled by 4 is the same dimensionless problem as the wafer-side simulation,
     which is what a 4x reduction scanner does."""
     n, mag = 120, 4.0
@@ -215,7 +216,7 @@ def check_demagnification() -> Tuple[bool, str]:
 # ======================================================================================
 # 9. EPE
 # ======================================================================================
-def check_epe() -> Tuple[bool, str]:
+def check_epe() -> tuple[bool, str]:
     """EPE is measured along the outward normal from the target edge to the printed contour, so moving the target by d
     while the mask stays put must change the EPE by -d * n (sign and sub-pixel accuracy)."""
     pm = ProcessModel(Imager(wavelength=LAMBDA, na=NA, source=Source.annular(0.6, 0.8), energy=0.95),
@@ -234,11 +235,12 @@ def check_epe() -> Tuple[bool, str]:
     expected = -d * np.array([-1.0, 1.0])
     err = float(np.max(np.abs((e1 - e0) - expected)))
     return err < 0.1, (f"EPE {e0[0]:+.2f} / {e0[1]:+.2f} nm; target moved {d} nm in +x the EPE changes by "
-                       f"{(e1 - e0)[0]:+.3f} / {(e1 - e0)[1]:+.3f} nm, expected {expected[0]:+.1f} / {expected[1]:+.1f} "
+                       f"{(e1 - e0)[0]:+.3f} / {(e1 - e0)[1]:+.3f} nm, expected "
+                       f"{expected[0]:+.1f} / {expected[1]:+.1f} "
                        f"(max error {err:.3f} nm)")
 
 
-CHECKS: List[Tuple[str, Callable[[], Tuple[bool, str]]]] = [
+CHECKS: list[tuple[str, Callable[[], tuple[bool, str]]]] = [
     ("clear field images to I = 1", check_clear_field),
     ("SOCS matches brute-force Abbe", check_socs_vs_abbe),
     ("coherent edge matches the analytic profile", check_coherent_edge),
@@ -251,7 +253,7 @@ CHECKS: List[Tuple[str, Callable[[], Tuple[bool, str]]]] = [
 ]
 
 
-def run() -> List[Result]:
+def run() -> list[Result]:
     out = []
     for name, fn in CHECKS:
         t0 = time.perf_counter()

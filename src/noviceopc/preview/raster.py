@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from typing import Sequence
+from collections.abc import Sequence
 
 import numpy as np
 import shapely
@@ -15,8 +15,8 @@ def rasterize_block(polys: Sequence[Polygon], grid: Grid, i0: int, i1: int, j0: 
                     supersample: int = 4) -> np.ndarray:
     """Area-weighted coverage in [0, 1] of pixels [i0:i1] x [j0:j1] of `grid`.
 
-    Same result as kernel.optics.rasterize_coverage restricted to the block, but it never touches pixels outside the block,
-    so the cost follows the block area instead of the field size."""
+    Same result as kernel.optics.rasterize_coverage restricted to the block, but it never touches pixels outside the
+    block, so the cost follows the block area instead of the field size."""
     s = int(supersample)
     sub = grid.pixel / s
     cov = np.zeros((j1 - j0, i1 - i0))

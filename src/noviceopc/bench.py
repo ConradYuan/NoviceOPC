@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import Dict, List, Sequence
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -23,7 +23,7 @@ MARGIN = 480.0
 BUDGET_MS = 100.0
 
 
-def bench_layout(n_lines: int = 5) -> List[Polygon]:
+def bench_layout(n_lines: int = 5) -> list[Polygon]:
     """`n_lines` vertical lines, `WIDTH` wide, `PITCH` apart, centred on the origin."""
     x0 = -0.5 * (n_lines - 1) * PITCH - WIDTH / 2
     return [rectangle(x0 + i * PITCH, -LENGTH / 2, x0 + i * PITCH + WIDTH, LENGTH / 2) for i in range(n_lines)]
@@ -33,7 +33,7 @@ def bench_imager() -> Imager:
     return Imager(WAVELENGTH, NA, Source.annular(0.6, 0.8))
 
 
-def measure(quality: Quality, repeats: int, engine: PreviewEngine | None = None) -> Dict[str, float]:
+def measure(quality: Quality, repeats: int, engine: PreviewEngine | None = None) -> dict[str, float]:
     """Drag one fragment back and forth `repeats` times, timing every frame. The first two frames (kernel build and the
     full rasterisation) are warm-up and not timed."""
     eng = engine or PreviewEngine(bench_layout(), bench_imager(), ConstantThreshold(0.3), pixel=PIXEL, margin=MARGIN,
@@ -41,7 +41,7 @@ def measure(quality: Quality, repeats: int, engine: PreviewEngine | None = None)
     eng.render()
     eng.render()
     idx = int(np.argmin(np.abs(eng.fl.midpoints()[:, 1])))          # a fragment near the middle of the layout
-    times: List[float] = []
+    times: list[float] = []
     for k in range(repeats):
         eng.set_delta(idx, 6.0 if k % 2 == 0 else -6.0)
         times.append(eng.render().seconds * 1e3)

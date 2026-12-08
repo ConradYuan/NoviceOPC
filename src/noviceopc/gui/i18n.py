@@ -1,9 +1,7 @@
 """UI strings, Chinese and English."""
 from __future__ import annotations
 
-from typing import Dict
-
-ZH: Dict[str, str] = {
+ZH: dict[str, str] = {
     "app.title": "NoviceOPC — 光刻 OPC 交互仿真",
     "menu.file": "文件",
     "menu.view": "视图",
@@ -67,7 +65,7 @@ ZH: Dict[str, str] = {
     "canvas.empty": "正在计算…",
 }
 
-EN: Dict[str, str] = {
+EN: dict[str, str] = {
     "app.title": "NoviceOPC — interactive lithography OPC simulator",
     "menu.file": "File",
     "menu.view": "View",
@@ -123,7 +121,8 @@ EN: Dict[str, str] = {
     "msg.open_failed": "Cannot read {path}: {error}",
     "msg.too_large": "Layout too large: the simulation grid {nx}×{ny} exceeds {limit} pixels. Clip the layout first.",
     "msg.saved": "Wrote {path} ({n} polygons)",
-    "msg.about": "NoviceOPC {version}\nBundles the LithoMask kernel (MIT licence)\nPhysics: scalar Abbe partially coherent imaging + constant-threshold resist",
+    "msg.about": "NoviceOPC {version}\nBundles the LithoMask kernel (MIT licence)\n"
+                "Physics: scalar Abbe partially coherent imaging + constant-threshold resist",
     "canvas.target": "Target",
     "canvas.mask": "Mask",
     "canvas.print": "Printed contour",
@@ -131,7 +130,7 @@ EN: Dict[str, str] = {
     "canvas.empty": "Computing…",
 }
 
-STRINGS: Dict[str, Dict[str, str]] = {"zh": ZH, "en": EN}
+STRINGS: dict[str, dict[str, str]] = {"zh": ZH, "en": EN}
 LANGUAGES = ("zh", "en")
 _lang = "zh"
 

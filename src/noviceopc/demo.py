@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import List, Optional, Sequence
+from collections.abc import Sequence
 
-from .cases import CASES, Case, cached_process_model
+import numpy as np
+
+from .cases import CASES, Case, anchored_threshold, cached_process_model
 from .kernel.opc.common import OPCOptions
 from .kernel.opc.engine import correct
 from .preview import STANDARD, PreviewEngine
@@ -17,8 +19,8 @@ def run_case(case: Case, with_opc: bool = True) -> None:
     frame = eng.render()
     rms = float((frame.epe ** 2).mean() ** 0.5)
     print(f"[{case.key}] {len(eng.fl.polys)} polygon(s), {len(eng.fl.frags)} fragments, "
-          f"grid {eng.grid.nx}x{eng.grid.ny}, threshold {pm.resist.threshold:.4f}")
-    print(f"  uncorrected  EPE rms {rms:6.2f} nm   max {abs(frame.epe).max():6.2f} nm")
+          f"grid {eng.grid.nx}x{eng.grid.ny}, threshold {anchored_threshold(pm):.4f}")
+    print(f"  uncorrected  EPE rms {rms:6.2f} nm   max {float(np.max(np.abs(frame.epe))):6.2f} nm")
     if not with_opc:
         return
     res = correct(case.target(), pm, OPCOptions())
@@ -27,13 +29,13 @@ def run_case(case: Case, with_opc: bool = True) -> None:
           f"in {len(res.log)} iteration(s)")
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="noviceopc demo", description="Run the bundled teaching cases.")
     ap.add_argument("case", nargs="?", help="case key (default: all); " + ", ".join(c.key for c in CASES))
     ap.add_argument("--no-opc", action="store_true", help="only report the uncorrected EPE")
     args = ap.parse_args(argv)
 
-    cases: List[Case] = CASES
+    cases: list[Case] = CASES
     if args.case:
         keys = [c.key for c in CASES]
         if args.case not in keys:
