@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction
+from PySide6.QtCore import Qt, QThreadPool, QTimer
+from PySide6.QtGui import QAction, QCloseEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QComboBox,
     QDockWidget,
     QDoubleSpinBox,
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -27,20 +29,28 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..cases import CASES, Case, anchored_threshold, case_by_key, engine_for
+from ..cases import CASES, Case, anchored_threshold, case_by_key, engine_for, is_anchored, prewarm
 from ..kernel.geometry import Polygon
 from ..kernel.layout import Library
 from ..kernel.opc.common import ProcessModel
 from ..kernel.optics import Imager, Source
 from ..kernel.resist import ConstantThreshold
-from ..preview import TIERS, PreviewEngine
+from ..preview import TIERS, PreviewEngine, Quality
 from .canvas import MAX_BIAS, PreviewCanvas
 from .guide import GLOSSARY, STEPS
 from .i18n import LANGUAGES, language, set_language, tr
+from .loader import Task, submit
 
 AUTO_GAIN = 0.6            # ~ 1 / MEEF, the same gain the model-based OPC engine uses
 MAX_GRID_PIXELS = 250_000   # refuse layouts that would make the preview unusable
 SOURCE_KINDS = ("conventional", "annular", "dipole", "quasar")
+
+
+def _build_engine(case: Case, quality: Quality) -> PreviewEngine:
+    """Worker side of :meth:`MainWindow.load_case`. Touches no Qt object."""
+    engine = engine_for(case, quality)
+    engine.render()                     # fills the transmission cache, so the first paint on the GUI thread is cheap
+    return engine
 
 
 class MainWindow(QMainWindow):
@@ -48,6 +58,10 @@ class MainWindow(QMainWindow):
         super().__init__()
         set_language(lang)
         self.case: Case | None = None
+        self._pending: Case | None = None           # the case being loaded, while it is on the worker
+        self._load_task: Task | None = None
+        self._warm_task: Task | None = None
+        self._closing = False
         self.canvas = PreviewCanvas(self)
         self.setCentralWidget(self.canvas)
         self.canvas.frameRendered.connect(self._on_frame)
@@ -239,8 +253,13 @@ class MainWindow(QMainWindow):
         self.lbl_epe = QLabel(self)
         self.lbl_selected = QLabel(self)
         self.lbl_hint = QLabel(self)
+        self.progress = QProgressBar(self)
+        self.progress.setRange(0, 0)                 # indeterminate: the anchor simulation reports no progress
+        self.progress.setMaximumWidth(180)
+        self.progress.setVisible(False)
         for lbl in (self.lbl_grid, self.lbl_frame, self.lbl_epe, self.lbl_selected):
             self.statusBar().addWidget(lbl)
+        self.statusBar().addPermanentWidget(self.progress)
         self.statusBar().addPermanentWidget(self.lbl_hint)
 
     # ------------------------------------------------------------------ text
@@ -292,12 +311,71 @@ class MainWindow(QMainWindow):
             raise RuntimeError("no case loaded")
         return self.case
 
+    @property
+    def busy(self) -> bool:
+        """True while a case is being prepared on the worker thread."""
+        return self._load_task is not None
+
+    @property
+    def warming(self) -> bool:
+        """True while the anchor simulations of the not-yet-opened cases run in the background."""
+        return self._warm_task is not None
+
     def load_case(self, key: str) -> None:
-        self.case = case_by_key(key)
-        engine = engine_for(self.case, TIERS[self.cmb_quality.currentData()])
+        """Switch case without freezing the window: the 0.7-2 s anchor simulation runs off the GUI thread."""
+        if self.busy or self._closing:
+            return
+        case = case_by_key(key)
+        quality = TIERS[self.cmb_quality.currentData()]
+        self._pending = case
+        self._set_busy(case)
+        self._load_task = submit(lambda: _build_engine(case, quality), self._on_case_loaded)
+
+    def _on_case_loaded(self, engine: PreviewEngine | None, error: Exception | None) -> None:
+        case, self._pending, self._load_task = self._pending, None, None
+        if case is None or self._closing:
+            return
+        self._set_busy(None)
+        if engine is None:
+            QMessageBox.warning(self, tr("case.load"), tr("msg.case_failed").format(key=case.key, error=error))
+            return
+        self.case = case
         self.canvas.set_engine(engine)
         self._sync_params()
         self.canvas.render_now()
+        self._warm()
+
+    def _warm(self) -> None:
+        """Anchor every case the user has not opened yet, so the next switch costs a first render instead of 1-2 s."""
+        if self.warming or self._closing or all(is_anchored(c) for c in CASES):
+            return
+        self._warm_task = submit(lambda: prewarm(stop=lambda: self._closing), self._on_warmed)
+
+    def _on_warmed(self, _result: object, error: Exception | None) -> None:
+        self._warm_task = None
+        if error is not None and not self._closing:
+            self.statusBar().showMessage(tr("msg.warm_failed").format(error=error), 5000)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._closing = True
+        QThreadPool.globalInstance().waitForDone(5000)   # a worker must not outlive the signal object it reports to
+        super().closeEvent(event)
+
+    def _set_busy(self, case: Case | None) -> None:
+        """Announce that a case is being prepared, and lock the controls that would act on the one still on screen."""
+        busy = case is not None
+        self.progress.setVisible(busy)
+        self.canvas.busy_text = tr("status.loading").format(name=case.title[language()]) if case else None
+        self.canvas.update()
+        for w in (self.canvas, self.lst_cases, self.btn_load, self.btn_do, self.act_reset, self.act_auto,
+                  self.act_save, self.act_fit):
+            w.setEnabled(not busy)
+        if busy:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            self.statusBar().showMessage(self.canvas.busy_text or "")
+        else:
+            QApplication.restoreOverrideCursor()
+            self.statusBar().clearMessage()
 
     def _set_target(self, polys: list[Polygon]) -> None:
         eng = self._eng()

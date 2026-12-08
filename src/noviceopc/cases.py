@@ -4,7 +4,7 @@ No Qt here. Every case anchors its resist threshold on an isolated line (or hole
 size of that reference feature equals the drawn size and the EPE of everything else is a fair 'how far off is it'."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from .kernel.geometry import Polygon, rectangle
@@ -110,13 +110,35 @@ def case_by_key(key: str) -> Case:
     return _BY_KEY[key]
 
 
+def _anchor_key(case: Case) -> tuple:
+    return (case.wavelength, case.na, repr(case.source), case.defocus_nm, case.tone, case.anchor_cd, case.anchor_shape,
+            case.pixel, case.margin)
+
+
+def is_anchored(case: Case) -> bool:
+    """Whether :func:`cached_process_model` already has this case's anchor simulation."""
+    return _anchor_key(case) in _ANCHOR_CACHE
+
+
 def cached_process_model(case: Case) -> ProcessModel:
     """`Case.process_model` with a cache: the anchor simulation costs about a second and the result never changes."""
-    key = (case.wavelength, case.na, repr(case.source), case.defocus_nm, case.tone, case.anchor_cd, case.anchor_shape,
-           case.pixel, case.margin)
+    key = _anchor_key(case)
     if key not in _ANCHOR_CACHE:
         _ANCHOR_CACHE[key] = case.process_model()
     return _ANCHOR_CACHE[key]
+
+
+def prewarm(cases: Iterable[Case] | None = None, stop: Callable[[], bool] | None = None) -> None:
+    """Run the anchor simulation of every case that is not cached yet.
+
+    Qt-free, so the GUI can call it on a worker thread; that is what makes switching to a case the user has not opened
+    yet as fast as switching back to one they have. `stop` is polled between cases so a closing window is not kept
+    waiting for the whole list."""
+    for c in (CASES if cases is None else cases):
+        if stop is not None and stop():
+            return
+        if not is_anchored(c):
+            cached_process_model(c)
 
 
 def engine_for(case: Case, quality: Quality = STANDARD) -> PreviewEngine:

@@ -63,6 +63,7 @@ class PreviewCanvas(QWidget):
         self.view = ViewTransform(1.0, (0.0, 0.0), (0.0, 0.0))
         self.selected: int | None = None
         self.mode = "edit"                      # 'edit' | 'draw'
+        self.busy_text: str | None = None       # shown over the picture while a new case is being prepared
         self._image: QImage | None = None
         self._drag: tuple[int, np.ndarray, float] | None = None        # (index, grab px, delta at grab)
         self._pan: np.ndarray | None = None
@@ -162,6 +163,10 @@ class PreviewCanvas(QWidget):
             a, b = self.view.to_screen(self._draw_start), self.view.to_screen(self._draw_now)
             p.setPen(QPen(QColor(255, 255, 255), 1.2, Qt.PenStyle.DashLine))
             p.drawRect(QRectF(QPointF(*a), QPointF(*b)))
+        if self.busy_text:
+            p.fillRect(self.rect(), QColor(12, 14, 20, 170))
+            p.setPen(QColor(235, 240, 250))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.busy_text)
 
     def _paint_handles(self, p: QPainter, eng: PreviewEngine, frame: Frame) -> None:
         seg = self.view.to_screen(fragment_segments(eng.fl, eng.deltas))

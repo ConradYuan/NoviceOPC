@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -14,6 +15,15 @@ from PySide6.QtWidgets import QApplication
 from noviceopc.preview import drag_delta, fragment_segments
 
 
+def _settle(win, timeout: float = 120.0) -> None:
+    """Case loading and anchor prewarming run on a worker thread; pump the event loop until both are done."""
+    deadline = time.monotonic() + timeout
+    while (win.busy or win.warming) and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.005)
+    QApplication.processEvents()
+
+
 @pytest.fixture(scope="module")
 def app():
     return QApplication.instance() or QApplication([])
@@ -24,7 +34,9 @@ def win(app):
     from noviceopc.gui.mainwindow import MainWindow
     w = MainWindow("isolated_line", "zh")
     w.resize(1400, 860)
+    _settle(w)
     yield w
+    _settle(w)                  # leave the thread pool idle, so no worker outlives the QApplication
     w.close()
 
 
@@ -100,6 +112,7 @@ def test_guide_actions_run(win):
     for step in range(6):
         win._goto_step(step)
         win.btn_do.click()
+        _settle(win)
     assert win.case is not None
 
 
@@ -110,10 +123,30 @@ def test_language_switch_retranslates(win):
     assert "interactive" in win.windowTitle()
 
 
+def test_switching_case_announces_the_load_and_then_shows_it(win):
+    win.load_case("dense_lines")
+    assert win.busy and win.progress.isVisibleTo(win)
+    assert "密集线" in win.canvas.busy_text
+    assert not win.btn_load.isEnabled()          # a second click cannot start a competing load
+    _settle(win)
+    assert win.case.key == "dense_lines"
+    assert win.progress.isHidden() and win.canvas.busy_text is None
+    assert win.btn_load.isEnabled()
+    assert win.canvas.contours
+
+
 def test_switching_case_and_quality(win):
     win.load_case("contact")
+    _settle(win)
     assert win.canvas.engine.pm.tone == "dark_field"
     assert win.canvas.contours
     win.cmb_quality.setCurrentIndex(0)          # draft
     win.canvas.render_now()
     assert win.canvas.engine.quality.name == "draft"
+
+
+def test_a_load_in_flight_is_not_interrupted_by_another_request(win):
+    win.load_case("line_end")
+    win.load_case("t_junction")                  # ignored: the first one is still on the worker
+    _settle(win)
+    assert win.case.key == "line_end"
