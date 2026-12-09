@@ -11,25 +11,19 @@
 
 ## 快速开始
 
-### Windows：解压即用
+### 从源码直接跑（Windows / Linux / macOS 通用）
 
-仓库根目录带了一组启动脚本，双击即可，不需要安装：
-
-| 文件 | 作用 |
-| --- | --- |
-| `noviceopc-gui.bat` | 打开图形界面 |
-| `noviceopc.bat` | 打开命令行（`noviceopc.bat nodes`、`noviceopc.bat demo` …） |
-
-脚本会依次探测能 `import numpy, scipy, shapely, contourpy, gdstk, PySide6` 的 Python 解释器（conda 的 `noviceopc` 环境、PATH 上的 `python`、`py -3`），找到第一个可用的就用它跑。`run.py` 是这层探测的跨平台实现，`.bat` 只是薄壳。想指定解释器，设环境变量 `NOVICEOPC_PYTHON`。
-
-### Linux / macOS
+不需要安装，仓库根目录的 `run.py` 只依赖标准库，任何 Python 都能启动它：
 
 ```bash
-./noviceopc-gui.sh          # 图形界面
-./noviceopc.sh nodes        # 命令行
+python run.py gui              # 图形界面
+python run.py nodes            # 命令行：列出工艺节点预设
+python run.py demo             # 命令行：跑全部教学案例
 ```
 
-需要系统里有 Qt 运行库。Debian/Ubuntu 上：
+它会依次探测能 `import numpy, scipy, shapely, contourpy, gdstk, PySide6` 的 Python 解释器（当前解释器、conda 的 `noviceopc` 环境、PATH 上的 `python3` / `python` / `py`），找到第一个可用的就带着本仓库的 `src` 跑 `python -m noviceopc`。想指定解释器，设环境变量 `NOVICEOPC_PYTHON`。
+
+Linux / macOS 上需要系统里有 Qt 运行库。Debian/Ubuntu 上：
 
 ```bash
 sudo apt-get install libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
@@ -142,9 +136,7 @@ src/noviceopc/
   preview/     拖边预览：碎片↔屏幕映射、ROI 增量光栅化、三档质量、引擎工厂。无 Qt
   cli/         每个子命令一个模块，惰性分发
   gui/         Qt 前端：canvas（画布）、session（后台线程）、panels/（五个页签）、mainwindow（装配）
-run.py                    跨平台启动器（探测解释器）
-noviceopc.bat / .sh       薄壳，Windows / Linux-macOS 入口
-noviceopc-gui.bat / .sh   双击打开界面
+run.py                    免安装启动器（探测解释器，跨平台）
 tests/                    pytest + ruff + mypy 门禁
 ```
 
