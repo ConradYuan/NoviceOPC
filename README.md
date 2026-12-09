@@ -11,36 +11,73 @@
 
 ## 快速开始
 
-### 从源码直接跑（Windows / Linux / macOS 通用）
-
-不需要安装，仓库根目录的 `run.py` 只依赖标准库，任何 Python 都能启动它：
+### 1. 克隆并准备环境
 
 ```bash
-python run.py gui              # 图形界面
-python run.py nodes            # 命令行：列出工艺节点预设
-python run.py demo             # 命令行：跑全部教学案例
+git clone <仓库地址>          # 换成实际的仓库 URL
+cd NoviceOPC
 ```
 
-它会依次探测能 `import numpy, scipy, shapely, contourpy, gdstk, PySide6` 的 Python 解释器（当前解释器、conda 的 `noviceopc` 环境、PATH 上的 `python3` / `python` / `py`），找到第一个可用的就带着本仓库的 `src` 跑 `python -m noviceopc`。想指定解释器，设环境变量 `NOVICEOPC_PYTHON`。
+要求：**Python ≥ 3.10**（开发机上是 3.13），Windows / Linux / macOS 都可以。运行依赖是 numpy、scipy、gdstk、shapely、contourpy 和 PySide6-Essentials，这些包在主流平台都有预编译 wheel，正常情况下不需要本地编译。
 
-Linux / macOS 上需要系统里有 Qt 运行库。Debian/Ubuntu 上：
+建议装在独立的环境里，两种方式任选：
+
+```bash
+# conda
+conda create -n noviceopc python=3.13
+conda activate noviceopc
+```
+
+```bash
+# 或者 venv
+python -m venv .venv
+.venv\Scripts\activate            # Windows
+source .venv/bin/activate         # Linux / macOS
+```
+
+然后装依赖：
+
+```bash
+pip install -e .                  # 只要运行
+pip install -e ".[dev]"           # 还要跑测试 / 改代码（多装 pytest、ruff、mypy）
+```
+
+国内网络慢的话加镜像：`pip install -e . -i https://mirrors.aliyun.com/pypi/simple/`。
+
+### 2. 运行
+
+依赖装好之后有两种跑法，任选其一：
+
+```bash
+python run.py gui                 # 不用安装本项目：run.py 只依赖标准库，自己去找带依赖的解释器
+noviceopc gui                     # 装过之后：命令行入口
+noviceopc-gui                     # 装过之后：图形入口（Windows 上生成 .exe，可以直接双击）
+```
+
+`run.py` 的探测顺序是 `NOVICEOPC_PYTHON` → 当前解释器 → conda 的 `noviceopc` 环境 → PATH 上的 `python3` / `python` / `py`，第一个能 `import numpy, scipy, shapely, contourpy, gdstk, PySide6` 的胜出，然后带着本仓库的 `src` 跑 `python -m noviceopc`。想固定解释器，设环境变量 `NOVICEOPC_PYTHON`。PATH 上的裸 `python` 常常是缺 shapely 的 conda base，这就是要探测的原因。
+
+命令行子命令同理：`python run.py nodes`、`python run.py demo`、`python run.py selftest`、`python run.py bench`。
+
+确认装好了：
+
+```bash
+python -m noviceopc selftest      # 物理自检，应该全部通过
+python -m pytest -q               # 测试套件（含 ruff 与 mypy 门禁）
+```
+
+Linux / macOS 上还需要系统里有 Qt 运行库。Debian/Ubuntu 上：
 
 ```bash
 sudo apt-get install libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
 ```
 
-### pip 安装
+### 3. 从 PyPI 安装
+
+发布之后就不需要克隆仓库了：
 
 ```bash
-pip install noviceopc           # PyPI 发布后
-noviceopc gui                   # 命令行打开界面
-noviceopc-gui                   # 或者直接用这个入口
-```
-
-从源码装：
-
-```bash
-pip install -e ".[dev]"
+pip install noviceopc
+noviceopc gui                     # 或 noviceopc-gui
 ```
 
 ## 三种使用方式
