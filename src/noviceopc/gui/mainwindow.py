@@ -1,10 +1,11 @@
-"""Main window: the canvas, the four dock panels, the toolbar and the status bar.
+"""Main window: the canvas, the five dock panels, the toolbar and the status bar.
 
 This module wires things together and owns the actions; the panels own their widgets and :class:`Session` owns the
-worker thread, so neither has to reach into the other."""
-from __future__ import annotations
+worker thread, so neither has to reach into the other.
 
-from collections import Counter
+It also owns the layout: every layer of the file is kept here, and the engine's target is derived from the subset the
+user ticked for simulation."""
+from __future__ import annotations
 
 import numpy as np
 from PySide6.QtCore import Qt
@@ -14,7 +15,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
     QFileDialog,
-    QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..kernel.geometry import Polygon, bbox_of
+from ..kernel.geometry import Polygon, bbox_of, rectangle
 from ..kernel.layout import Library
 from ..kernel.optics import Grid
 from ..kernel.resist import ConstantThreshold
@@ -35,11 +35,21 @@ from .i18n import LANGUAGES, language, set_language, tr
 from .panels.cases import CasesPanel
 from .panels.glossary import GlossaryPanel
 from .panels.guide import GuidePanel
+from .panels.layers import LayersPanel
 from .panels.params import ParamsPanel
 from .session import Prepared, Session
 
+Layer = tuple[int, int]
 AUTO_GAIN = 0.6            # ~ 1 / MEEF, the same gain the model-based OPC engine uses
 MAX_GRID_PIXELS = 250_000   # refuse layouts that would make the preview unusable
+TAB_LAYERS = 3
+
+
+def _by_layer(polys: list[Polygon]) -> dict[Layer, list[Polygon]]:
+    out: dict[Layer, list[Polygon]] = {}
+    for p in polys:
+        out.setdefault(p.key, []).append(p)
+    return out
 
 
 class MainWindow(QMainWindow):
@@ -47,6 +57,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         set_language(lang)
         self.case: Case | None = None
+        self.polygons: dict[Layer, list[Polygon]] = {}     # every layer of the file, simulated or not
+        self.visible: set[Layer] = set()
+        self.simulated: set[Layer] = set()
         self.canvas = PreviewCanvas(self)
         self.setCentralWidget(self.canvas)
         self.session = Session(self)
@@ -58,6 +71,7 @@ class MainWindow(QMainWindow):
             tr("msg.warm_failed").format(error=text), 5000))
         self.canvas.frameRendered.connect(self._on_frame)
         self.canvas.selectionChanged.connect(lambda _i: self._update_status())
+        self.canvas.rectangleDrawn.connect(self._on_rectangle_drawn)
         self._build_actions()
         self._build_toolbar()
         self._build_dock()
@@ -134,10 +148,11 @@ class MainWindow(QMainWindow):
         self.guide = GuidePanel()
         self.params = ParamsPanel()
         self.cases = CasesPanel()
+        self.layers = LayersPanel()
         self.glossary = GlossaryPanel()
         self.tabs = QTabWidget(self)
         self.tabs.setMinimumWidth(380)
-        for panel in (self.guide, self.params, self.cases, self.glossary):
+        for panel in (self.guide, self.params, self.cases, self.layers, self.glossary):
             self.tabs.addTab(panel, "")
         self.guide.actionRequested.connect(self._do_step)
         self.params.opticsEdited.connect(self._on_optics_edited)
@@ -145,6 +160,8 @@ class MainWindow(QMainWindow):
         self.params.nodeChosen.connect(self._on_node_chosen)
         self.params.reanchorRequested.connect(self._reanchor)
         self.cases.loadRequested.connect(self.load_case)
+        self.layers.visibilityChanged.connect(self._on_visibility)
+        self.layers.simulationChanged.connect(self._on_simulation)
         dock = QDockWidget(self)
         dock.setWidget(self.tabs)
         dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable
@@ -181,10 +198,10 @@ class MainWindow(QMainWindow):
         self.lbl_language.setText(tr("label.language"))
         for i, name in enumerate(TIERS):
             self.cmb_quality.setItemText(i, tr(f"quality.{name}"))
-        for i, key in enumerate(("tab.guide", "tab.params", "tab.cases", "tab.glossary")):
+        for i, key in enumerate(("tab.guide", "tab.params", "tab.cases", "tab.layers", "tab.glossary")):
             self.tabs.setTabText(i, tr(key))
         self.lbl_hint.setText(tr("status.hint"))
-        for panel in (self.guide, self.params, self.cases, self.glossary):
+        for panel in (self.guide, self.params, self.cases, self.layers, self.glossary):
             panel.retranslate()
         self._update_status()
 
@@ -231,7 +248,7 @@ class MainWindow(QMainWindow):
         node's own feature size. Off the GUI thread, like a case load."""
         if self.case is None or self.canvas.engine is None:
             return
-        case, target = self.case, list(self._eng().target)
+        case, target = self.case, self._target()
         recipe = node.recipe_for(case.recipe.tone, case.recipe.anchor_shape)
         grid = Grid.from_bbox(bbox_of(target), node.pixel, recipe.margin_for(layout_extent(target)))
         if grid.nx * grid.ny > MAX_GRID_PIXELS:
@@ -245,8 +262,13 @@ class MainWindow(QMainWindow):
     def _on_prepared(self, prepared: Prepared) -> None:
         if prepared.case is not None:
             self.case = prepared.case
+            # A fresh case is a fresh layout: everything it has is drawn and simulated.
+            self.polygons = _by_layer(list(prepared.engine.target))
+            self.visible = set(self.polygons)
+            self.simulated = set(self.polygons)
         self.canvas.set_engine(prepared.engine)
         self.params.sync(prepared.engine)
+        self._sync_layers()
         self.canvas.render_now()
         if prepared.case is not None:
             self.session.prewarm([c.recipe for c in CASES])
@@ -269,6 +291,7 @@ class MainWindow(QMainWindow):
         self.guide.set_interactive(not busy)
         self.params.set_interactive(not busy)
         self.cases.set_interactive(not busy)
+        self.layers.setEnabled(not busy)
         if busy:
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             self.statusBar().showMessage(what or "")
@@ -276,18 +299,65 @@ class MainWindow(QMainWindow):
             QApplication.restoreOverrideCursor()
             self.statusBar().clearMessage()
 
-    # ------------------------------------------------------------------ parameters
-    def _set_target(self, polys: list[Polygon]) -> None:
-        eng = self._eng()
-        grid = eng.pm.grid_for(polys)
+    # ------------------------------------------------------------------ the layout and its layers
+    def _target(self) -> list[Polygon]:
+        """What the engine prints: every polygon on a layer the user ticked for simulation."""
+        return [p for key in sorted(self.simulated) for p in self.polygons.get(key, [])]
+
+    def _sync_layers(self) -> None:
+        """Push the layout, its visibility and its simulation set out to the canvas and the Layers tab."""
+        self.canvas.set_layers(self.polygons, self.visible)
+        self.layers.set_layers(self.polygons, self.visible, self.simulated)
+
+    def _rebuild_target(self, title: str = "tab.layers") -> bool:
+        """Re-fragment and re-render the engine from the simulated layers. False when the grid would be too large."""
+        eng, target = self._eng(), self._target()
+        grid = eng.pm.grid_for(target)
         if grid.nx * grid.ny > MAX_GRID_PIXELS:
-            QMessageBox.warning(self, tr("action.open_gds"),
+            QMessageBox.warning(self, tr(title),
                                 tr("msg.too_large").format(nx=grid.nx, ny=grid.ny, limit=MAX_GRID_PIXELS))
-            return
-        eng.set_target(polys)
+            return False
+        eng.set_target(target)
         self.canvas.selected = None
+        self.canvas.selectionChanged.emit(None)
         self.canvas.fit()
+        self._sync_layers()
         self.canvas.render_now()
+        return True
+
+    def _on_visibility(self) -> None:
+        self.visible = self.layers.visible()
+        self.canvas.set_visible(self.visible)
+
+    def _on_simulation(self) -> None:
+        chosen = self.layers.simulated()
+        if not chosen:
+            # Nothing to print, and the engine cannot be built for an empty target. Say so in the status bar rather
+            # than in a dialog: the checkbox the user just clicked snaps back, which is its own explanation.
+            self.statusBar().showMessage(tr("msg.no_layer"), 5000)
+            self.layers.set_layers(self.polygons, self.visible, self.simulated)
+            return
+        previous = self.simulated
+        self.simulated = chosen
+        if not self._rebuild_target():
+            self.simulated = previous
+            self.layers.set_layers(self.polygons, self.visible, self.simulated)
+
+    def _on_rectangle_drawn(self, x0: float, y0: float, x1: float, y1: float) -> None:
+        """The draw tool: the new polygon lands on the first simulated layer, which is what the user is looking at."""
+        key = min(self.simulated) if self.simulated else (1, 0)
+        self.polygons.setdefault(key, []).append(rectangle(x0, y0, x1, y1, layer=key[0], datatype=key[1]))
+        if key in self.simulated:
+            self._rebuild_target()
+        else:
+            self._sync_layers()
+
+    def _set_target(self, polys: list[Polygon]) -> bool:
+        """Replace the whole layout: every layer drawn, the busiest one simulated."""
+        self.polygons = _by_layer(polys)
+        self.visible = set(self.polygons)
+        self.simulated = {max(self.polygons, key=lambda k: (len(self.polygons[k]), -k[0], -k[1]))}
+        return self._rebuild_target("action.open_gds")
 
     def _on_node_chosen(self, key: str) -> None:
         if key != "custom":
@@ -367,22 +437,10 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, tr("action.open_gds"),
                                 tr("msg.open_failed").format(path=path, error="no polygons"))
             return
-        key = self._pick_layer(polys)
-        if key is not None:
-            self._set_target([p for p in polys if p.key == key])
-
-    def _pick_layer(self, polys: list[Polygon]) -> tuple[int, int] | None:
-        """Ask which (layer, datatype) is the main pattern, or answer directly when the file has only one.
-
-        The busiest layer is offered first: on a real mask that is the pattern, not the markers or the frame."""
-        counts = Counter(p.key for p in polys)
-        if len(counts) == 1:
-            return next(iter(counts))
-        keys = sorted(counts, key=lambda k: (-counts[k], k))
-        labels = [tr("layer.item").format(layer=layer, datatype=datatype, n=counts[(layer, datatype)])
-                  for layer, datatype in keys]
-        choice, ok = QInputDialog.getItem(self, tr("layer.title"), tr("layer.prompt"), labels, 0, False)
-        return keys[labels.index(choice)] if ok else None
+        if not self._set_target(polys):
+            return
+        # The busiest layer is simulated by default; everything else is there to be ticked in the Layers tab.
+        self.tabs.setCurrentIndex(TAB_LAYERS)
 
     def save_mask(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, tr("action.save_mask"), "mask.gds", "GDSII (*.gds)")

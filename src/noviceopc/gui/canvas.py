@@ -8,11 +8,13 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPen, QWheelEvent
 from PySide6.QtWidgets import QWidget
 
-from ..kernel.geometry import Polygon, rectangle
+from ..kernel.geometry import Polygon
 from ..kernel.resist import extract_contours
-from ..preview import PreviewEngine, ViewTransform, drag_delta, fragment_segments, hit_test
+from ..preview import PreviewEngine, ViewTransform, drag_delta, fragment_layers, fragment_segments, hit_test
 from ..preview.engine import Frame
 from .i18n import tr
+
+Layer = tuple[int, int]
 
 MAX_BIAS = 80.0          # nm, largest fragment shift the canvas allows
 HANDLE_PX = 8.0          # pick radius in screen pixels
@@ -50,7 +52,7 @@ class PreviewCanvas(QWidget):
 
     frameRendered = Signal(object)
     selectionChanged = Signal(object)
-    targetEdited = Signal()
+    rectangleDrawn = Signal(float, float, float, float)     # world coordinates of the drawn box
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -60,6 +62,8 @@ class PreviewCanvas(QWidget):
         self.engine: PreviewEngine | None = None
         self.frame: Frame | None = None
         self.contours: list[Polygon] = []
+        self.layers: dict[Layer, list[Polygon]] = {}     # the whole layout, not only what is simulated
+        self.visible: set[Layer] = set()
         self.view = ViewTransform(1.0, (0.0, 0.0), (0.0, 0.0))
         self.selected: int | None = None
         self.mode = "edit"                      # 'edit' | 'draw'
@@ -90,6 +94,19 @@ class PreviewCanvas(QWidget):
         self.contours = []
         self.selectionChanged.emit(None)
         self.fit()
+
+    def set_layers(self, layers: dict[Layer, list[Polygon]], visible: set[Layer]) -> None:
+        """Tell the canvas about the whole layout and which of its layers to draw."""
+        self.layers = layers
+        self.visible = set(visible)
+        self.update()
+
+    def set_visible(self, visible: set[Layer]) -> None:
+        self.visible = set(visible)
+        if self.selected is not None and not self._drawn_frags()[self.selected]:
+            self.selected = None
+            self.selectionChanged.emit(None)
+        self.update()
 
     def fit(self) -> None:
         if self.engine is None:
@@ -135,6 +152,16 @@ class PreviewCanvas(QWidget):
                 path.closeSubpath()
         return path
 
+    def _drawn(self, polys: Sequence[Polygon]) -> list[Polygon]:
+        return [q for q in polys if q.key in self.visible]
+
+    def _drawn_frags(self) -> np.ndarray:
+        """Boolean mask over the fragments: True where the fragment's layer is being drawn."""
+        eng = self.require_engine()
+        if not self.visible:
+            return np.zeros(len(eng.fl.frags), bool)
+        return np.array([key in self.visible for key in fragment_layers(eng.fl)], bool)
+
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -154,10 +181,19 @@ class PreviewCanvas(QWidget):
         p.drawRect(target)
         p.setPen(QPen(QColor(0, 215, 255), 1.8))
         p.drawPath(self._path(self.contours))
+
+        # Layers that are drawn but not simulated: reference outlines only, nothing is printed for them.
+        simulated = {q.key for q in eng.target}
+        reference = [q for key, polys in self.layers.items() if key in self.visible and key not in simulated
+                     for q in polys]
+        if reference:
+            p.setPen(QPen(QColor(110, 120, 140), 1.0))
+            p.drawPath(self._path(reference))
+
         p.setPen(QPen(QColor(210, 215, 225), 1.0, Qt.PenStyle.DashLine))
-        p.drawPath(self._path(eng.fl.polys))
+        p.drawPath(self._path(self._drawn(eng.fl.polys)))
         p.setPen(QPen(QColor(255, 176, 40), 1.4))
-        p.drawPath(self._path(frame.mask))
+        p.drawPath(self._path(self._drawn(frame.mask)))
 
         self._paint_handles(p, eng, frame)
         if self._draw_start is not None and self._draw_now is not None:
@@ -171,8 +207,10 @@ class PreviewCanvas(QWidget):
 
     def _paint_handles(self, p: QPainter, eng: PreviewEngine, frame: Frame) -> None:
         seg = self.view.to_screen(fragment_segments(eng.fl, eng.deltas))
-        epe = frame.epe
+        epe, drawn = frame.epe, self._drawn_frags()
         for i, s in enumerate(seg):
+            if not drawn[i]:
+                continue
             chosen = i == self.selected
             p.setPen(QPen(QColor(235, 70, 60) if chosen else _epe_color(epe[i]), 3.0 if chosen else 1.6))
             p.drawLine(QPointF(*s[0]), QPointF(*s[1]))
@@ -186,7 +224,12 @@ class PreviewCanvas(QWidget):
     def _pick(self, pos) -> int | None:
         if self.engine is None:
             return None
-        return hit_test(fragment_segments(self.engine.fl, self.engine.deltas), self.view, (pos.x(), pos.y()), HANDLE_PX)
+        shown = np.flatnonzero(self._drawn_frags())
+        if not len(shown):
+            return None
+        seg = fragment_segments(self.engine.fl, self.engine.deltas)[shown]
+        hit = hit_test(seg, self.view, (pos.x(), pos.y()), HANDLE_PX)
+        return None if hit is None else int(shown[hit])
 
     def mousePressEvent(self, ev: QMouseEvent) -> None:
         pos = ev.position()
@@ -253,14 +296,11 @@ class PreviewCanvas(QWidget):
         self.update()
 
     def add_rectangle(self, x0: float, y0: float, x1: float, y1: float) -> None:
-        """Add a rectangle to the target layout (the draw tool)."""
-        eng = self.require_engine()
-        eng.set_target(list(eng.target) + [rectangle(x0, y0, x1, y1)])
-        self.selected = None
-        self.selectionChanged.emit(None)
-        self.fit()
-        self.render_now()
-        self.targetEdited.emit()
+        """Report a rectangle drawn with the draw tool, in world coordinates.
+
+        The canvas does not own the layout, so it only says where the box is; the window decides which layer it lands
+        on and rebuilds the target."""
+        self.rectangleDrawn.emit(x0, y0, x1, y1)
 
     def nudge(self, dx_px: float, dy_px: float, nm: float) -> None:
         """Move the selected fragment by `nm` in the world direction that corresponds to a screen direction."""

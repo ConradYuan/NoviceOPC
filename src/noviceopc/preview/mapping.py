@@ -41,6 +41,11 @@ def fragment_segments(fl: FragmentedLayout, deltas) -> np.ndarray:
     return out
 
 
+def fragment_layers(fl: FragmentedLayout) -> list[tuple[int, int]]:
+    """The (layer, datatype) of the polygon each fragment was cut from, so a view can filter by layer."""
+    return [fl.polys[fl.edges[f.edge].poly].key for f in fl.frags]
+
+
 def hit_test(segments: np.ndarray, view: ViewTransform, cursor, tolerance_px: float = 6.0) -> int | None:
     """Index of the fragment whose screen segment is nearest to `cursor` (px) within the tolerance, else None."""
     seg = view.to_screen(segments)

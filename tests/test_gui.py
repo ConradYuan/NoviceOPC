@@ -191,48 +191,74 @@ def _write_gds(path, layers):
     return str(path)
 
 
-def test_importing_a_multi_layer_gds_asks_which_layer_is_the_main_pattern(win, tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QInputDialog
-
+def _open(win, monkeypatch, path):
     from noviceopc.gui import mainwindow as mw
-
-    path = _write_gds(tmp_path / "two.gds", [(1, 0, 4), (2, 0, 2)])
-    asked = []
-
-    def pick(_parent, _title, _label, items, _current, _editable):
-        asked.append(list(items))
-        return items[1], True          # the second entry, not the busiest layer
-
     monkeypatch.setattr(mw.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (path, "")))
-    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(pick))
     win.open_gds()
 
-    assert len(asked) == 1 and len(asked[0]) == 2
-    assert sorted({p.key for p in win.canvas.engine.target}) == [(2, 0)]
+
+def _tick(win, key, column, on):
+    """Set the Visible (3) or Simulate (4) checkbox of a layer row, the way a click would."""
+    row = win.layers._keys.index(key)
+    item = win.layers.table.item(row, column)
+    item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
 
 
-def test_importing_a_single_layer_gds_does_not_ask(win, tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QInputDialog
+def test_importing_a_gds_shows_every_layer_and_simulates_the_busiest(win, tmp_path, monkeypatch):
+    path = _write_gds(tmp_path / "two.gds", [(1, 0, 4), (2, 0, 2)])
+    _open(win, monkeypatch, path)
 
-    from noviceopc.gui import mainwindow as mw
+    assert set(win.polygons) == {(1, 0), (2, 0)}
+    assert win.visible == {(1, 0), (2, 0)}                     # everything is drawn
+    assert win.simulated == {(1, 0)}                           # the busiest layer prints
+    assert sorted({p.key for p in win.canvas.engine.target}) == [(1, 0)]
+    assert win.layers.table.rowCount() == 2
+    assert win.tabs.currentIndex() == 3                         # the Layers tab is where to change this
 
+
+def test_a_second_layer_can_be_added_to_the_simulation(win, tmp_path, monkeypatch):
+    path = _write_gds(tmp_path / "two.gds", [(1, 0, 4), (2, 0, 2)])
+    _open(win, monkeypatch, path)
+    _tick(win, (2, 0), 4, True)
+
+    assert win.simulated == {(1, 0), (2, 0)}
+    assert sorted({p.key for p in win.canvas.engine.target}) == [(1, 0), (2, 0)]
+    assert len(win.canvas.engine.target) == 6
+    assert win.canvas.contours
+
+
+def test_hiding_a_layer_stops_drawing_it_but_keeps_it_simulated(win, tmp_path, monkeypatch):
+    path = _write_gds(tmp_path / "two.gds", [(1, 0, 4), (2, 0, 2)])
+    _open(win, monkeypatch, path)
+    _tick(win, (2, 0), 4, True)
+    n_frags = len(win.canvas.engine.fl.frags)
+
+    _tick(win, (2, 0), 3, False)
+    assert win.visible == {(1, 0)}
+    assert win.simulated == {(1, 0), (2, 0)}                   # still printed, just not drawn
+    assert len(win.canvas.engine.fl.frags) == n_frags
+    assert win.canvas._drawn_frags().sum() < n_frags
+
+
+def test_unticking_the_last_simulated_layer_is_refused(win, tmp_path, monkeypatch):
     path = _write_gds(tmp_path / "one.gds", [(7, 3, 3)])
-    monkeypatch.setattr(mw.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (path, "")))
-    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(lambda *a, **k: pytest.fail("asked for a layer")))
-    win.open_gds()
-
-    assert sorted({p.key for p in win.canvas.engine.target}) == [(7, 3)]
-
-
-def test_cancelling_the_layer_prompt_keeps_the_layout(win, tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QInputDialog
-
-    from noviceopc.gui import mainwindow as mw
-
-    path = _write_gds(tmp_path / "two.gds", [(1, 0, 4), (2, 0, 2)])
+    _open(win, monkeypatch, path)
     before = list(win.canvas.engine.target)
-    monkeypatch.setattr(mw.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (path, "")))
-    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(lambda *a, **k: ("", False)))
-    win.open_gds()
 
+    _tick(win, (7, 3), 4, False)
+    assert win.simulated == {(7, 3)}                            # the tick was put back
     assert len(win.canvas.engine.target) == len(before)
+    assert win.layers.simulated() == {(7, 3)}
+
+
+def test_the_draw_tool_puts_the_rectangle_on_a_simulated_layer(win, tmp_path, monkeypatch):
+    path = _write_gds(tmp_path / "two.gds", [(1, 0, 4), (2, 0, 2)])
+    _open(win, monkeypatch, path)
+    before = len(win.canvas.engine.target)
+
+    win.canvas.add_rectangle(200.0, -100.0, 320.0, 100.0)
+
+    assert len(win.canvas.engine.target) == before + 1
+    assert win.canvas.engine.target[-1].key == (1, 0)
+    assert len(win.polygons[(1, 0)]) == 5
+    assert len(win.polygons[(2, 0)]) == 2                       # the reference layer is untouched
