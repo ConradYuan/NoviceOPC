@@ -4,6 +4,8 @@ This module wires things together and owns the actions; the panels own their wid
 worker thread, so neither has to reach into the other."""
 from __future__ import annotations
 
+from collections import Counter
+
 import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QCloseEvent
@@ -12,6 +14,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
     QFileDialog,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -364,7 +367,22 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, tr("action.open_gds"),
                                 tr("msg.open_failed").format(path=path, error="no polygons"))
             return
-        self._set_target(polys)
+        key = self._pick_layer(polys)
+        if key is not None:
+            self._set_target([p for p in polys if p.key == key])
+
+    def _pick_layer(self, polys: list[Polygon]) -> tuple[int, int] | None:
+        """Ask which (layer, datatype) is the main pattern, or answer directly when the file has only one.
+
+        The busiest layer is offered first: on a real mask that is the pattern, not the markers or the frame."""
+        counts = Counter(p.key for p in polys)
+        if len(counts) == 1:
+            return next(iter(counts))
+        keys = sorted(counts, key=lambda k: (-counts[k], k))
+        labels = [tr("layer.item").format(layer=layer, datatype=datatype, n=counts[(layer, datatype)])
+                  for layer, datatype in keys]
+        choice, ok = QInputDialog.getItem(self, tr("layer.title"), tr("layer.prompt"), labels, 0, False)
+        return keys[labels.index(choice)] if ok else None
 
     def save_mask(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, tr("action.save_mask"), "mask.gds", "GDSII (*.gds)")

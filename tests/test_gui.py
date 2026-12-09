@@ -12,6 +12,8 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 
+from noviceopc.kernel.geometry import rectangle
+from noviceopc.kernel.layout import Library
 from noviceopc.preview import drag_delta, fragment_segments
 
 
@@ -175,3 +177,62 @@ def test_editing_the_optics_by_hand_drops_the_node_preset(win):
     win.params.sp_na.setValue(win.params.sp_na.value() + 0.01)
     assert win.params.cmb_node.currentData() == "custom"
     assert win.canvas.engine.imager.na == pytest.approx(win.params.sp_na.value())
+
+
+def _write_gds(path, layers):
+    """A one-cell GDS with `n` 90 nm lines on each (layer, datatype)."""
+    lib = Library("TEST")
+    cell = lib.new_cell("TOP")
+    for layer, datatype, n in layers:
+        for i in range(n):
+            x = -300.0 + i * 150.0
+            cell.add(rectangle(x, -300.0, x + 90.0, 300.0, layer=layer, datatype=datatype))
+    lib.write_gds(str(path))
+    return str(path)
+
+
+def test_importing_a_multi_layer_gds_asks_which_layer_is_the_main_pattern(win, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    from noviceopc.gui import mainwindow as mw
+
+    path = _write_gds(tmp_path / "two.gds", [(1, 0, 4), (2, 0, 2)])
+    asked = []
+
+    def pick(_parent, _title, _label, items, _current, _editable):
+        asked.append(list(items))
+        return items[1], True          # the second entry, not the busiest layer
+
+    monkeypatch.setattr(mw.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (path, "")))
+    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(pick))
+    win.open_gds()
+
+    assert len(asked) == 1 and len(asked[0]) == 2
+    assert sorted({p.key for p in win.canvas.engine.target}) == [(2, 0)]
+
+
+def test_importing_a_single_layer_gds_does_not_ask(win, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    from noviceopc.gui import mainwindow as mw
+
+    path = _write_gds(tmp_path / "one.gds", [(7, 3, 3)])
+    monkeypatch.setattr(mw.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (path, "")))
+    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(lambda *a, **k: pytest.fail("asked for a layer")))
+    win.open_gds()
+
+    assert sorted({p.key for p in win.canvas.engine.target}) == [(7, 3)]
+
+
+def test_cancelling_the_layer_prompt_keeps_the_layout(win, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    from noviceopc.gui import mainwindow as mw
+
+    path = _write_gds(tmp_path / "two.gds", [(1, 0, 4), (2, 0, 2)])
+    before = list(win.canvas.engine.target)
+    monkeypatch.setattr(mw.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (path, "")))
+    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(lambda *a, **k: ("", False)))
+    win.open_gds()
+
+    assert len(win.canvas.engine.target) == len(before)
