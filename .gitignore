@@ -14,3 +14,6 @@ venv/
 .idea/
 .DS_Store
 Thumbs.db
+
+# assistant workspace data (project memory, local only)
+.workbuddy/
