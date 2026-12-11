@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from noviceopc.preview import STANDARD, Point, Probe, Scan, Spec, cd_along, default_probe, drawn_cd, mef, scan
+from noviceopc.preview.window import near
 from noviceopc.process import case_by_key
 
 DOSES = (0.96, 1.00, 1.04)
@@ -98,3 +99,44 @@ def test_rows_that_share_no_dose_do_not_share_a_window():
 
     assert window.rows[0].dose_lo is not None and window.rows[1].dose_lo is not None   # both rows in spec
     assert window.dof_nm == 0.0                               # ... but at disjoint doses, so no shared window
+
+
+def test_clipped_means_the_scanned_range_ended_not_that_a_point_did():
+    """dense_lines at +-75 nm has doses it cannot measure; that must not be reported as the scan range clamping."""
+    spec = Spec(100.0, 5.0)                                   # 95..105 nm
+    doses = (0.96, 1.00, 1.02, 1.04)
+    points = (                                                # 0.96 unmeasurable, 0.99 and 1.02 in spec, 1.04 out
+        Point(0.96, 0.0, None), Point(1.00, 0.0, 101.0), Point(1.02, 0.0, 99.0), Point(1.04, 0.0, 90.0),
+    )
+    result = Scan(Probe(0.0, 0.0), doses, (0.0,), points, 90.0, spec, "clear_field")
+
+    row = result.window().rows[0]
+
+    assert row.dose_lo == pytest.approx(1.0) and row.dose_hi > 1.02
+    assert not row.clipped                     # the low end stopped at an unmeasurable dose, not the scan edge
+    assert near(row.dose_lo, 1.0)
+
+
+def test_clipped_is_set_when_the_interval_reaches_the_scan_edge():
+    spec = Spec(100.0, 5.0)
+    points = (Point(0.96, 0.0, 101.0), Point(1.00, 0.0, 99.0), Point(1.04, 0.0, 90.0))
+    result = Scan(Probe(0.0, 0.0), (0.96, 1.0, 1.04), (0.0,), points, 90.0, spec, "clear_field")
+
+    row = result.window().rows[0]
+
+    assert row.clipped and row.dose_lo == pytest.approx(0.96)
+
+
+def test_lookups_tolerate_a_dose_computed_in_floating_point():
+    spec = Spec(100.0, 5.0)
+    points = (Point(0.96, 0.0, 100.0), Point(1.00, 0.0, 99.0))
+    result = Scan(Probe(0.0, 0.0), (0.96, 1.0), (0.0, 25.0), points, 90.0, spec, "clear_field")
+
+    assert result.cd(0.9 + 0.06, 0.0) == pytest.approx(100.0)      # 0.9 + 0.06 is not exactly 0.96
+    assert result.bossung()[0.96 + 1e-12] is not None
+
+
+def test_mef_refuses_a_bias_that_bridges_the_neighbours():
+    """A +-5 % bias is a measurement; a bias wider than half the space is a different layout, and must not pass."""
+    case = case_by_key("dense_lines")
+    assert mef(case.recipe, case.target(), quality=STANDARD, delta_nm=60.0) is None

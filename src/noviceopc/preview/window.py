@@ -83,6 +83,27 @@ class Window:
     focus_clipped: bool = False    # the defocus block touched the scanned range, so DOF is a lower bound
 
 
+def near(a: float, b: float) -> bool:
+    """Float equality for lookup keys: a caller may compute 0.9 + 0.06 and still mean the 0.96 that was scanned."""
+    return abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))
+
+
+class Bossung(dict):
+    """Dose -> [(defocus, CD)], keyed by the scanned doses, with lookups that tolerate floating-point arithmetic."""
+
+    def __getitem__(self, dose: float) -> list[tuple[float, float]]:
+        for key, row in self.items():
+            if near(key, dose):
+                return row
+        raise KeyError(dose)
+
+    def get(self, dose: float, default=None):
+        try:
+            return self[dose]
+        except KeyError:
+            return default
+
+
 @dataclass(frozen=True)
 class Scan:
     """A dose x defocus scan of one feature."""
@@ -97,15 +118,15 @@ class Scan:
 
     def cd(self, dose: float, defocus_nm: float) -> float | None:
         for p in self.points:
-            if p.dose == dose and p.defocus_nm == defocus_nm:
+            if near(p.dose, dose) and near(p.defocus_nm, defocus_nm):
                 return p.cd_nm
         return None
 
-    def bossung(self) -> dict[float, list[tuple[float, float]]]:
+    def bossung(self) -> Bossung:
         """Dose -> [(defocus, CD)] in defocus order, dropping the points where nothing printed."""
-        out: dict[float, list[tuple[float, float]]] = {}
+        out = Bossung()
         for dose in self.doses:
-            row = [(p.defocus_nm, p.cd_nm) for p in self.points if p.dose == dose and p.cd_nm is not None]
+            row = [(p.defocus_nm, p.cd_nm) for p in self.points if near(p.dose, dose) and p.cd_nm is not None]
             out[dose] = sorted(row)
         return out
 
@@ -277,7 +298,8 @@ def mef(recipe: Recipe, target: Sequence[Polygon], probe: Probe | None = None, q
     for sign in (+1.0, -1.0):
         biased = offset(target, sign * delta)
         tmap = transmission_from_polygons(biased, grid, recipe.tone, supersample=quality.supersample)
-        cds.append(cd_along(_aerial(recipe, tmap, grid, 0.0, quality), threshold, grid, probe, recipe.tone))
+        cds.append(cd_along(_aerial(recipe, tmap, grid, 0.0, quality), threshold, grid, probe, recipe.tone,
+                            max_cd=2.0 * drawn + 4.0 * delta, min_nils=MIN_NILS))
     if cds[0] is None or cds[1] is None:
         return None
     return (cds[0] - cds[1]) / (2.0 * delta)
@@ -285,15 +307,22 @@ def mef(recipe: Recipe, target: Sequence[Polygon], probe: Probe | None = None, q
 
 # ------------------------------------------------------------------------------------ window arithmetic
 def _row_at(scan: Scan, defocus_nm: float) -> FocusRow:
-    row = sorted((p.dose, p.cd_nm) for p in scan.points if p.defocus_nm == defocus_nm and p.cd_nm is not None)
+    row = sorted((p.dose, p.cd_nm) for p in scan.points if near(p.defocus_nm, defocus_nm) and p.cd_nm is not None)
     inside = [i for i, (_dose, cd) in enumerate(row) if scan.spec.low <= cd <= scan.spec.high]
     if not inside:
         return FocusRow(defocus_nm, None, None, False)
     run = _longest_run(inside)
     first, last = run[0], run[-1]
-    clipped = first == 0 or last == len(row) - 1
-    lo = row[first][0] if first == 0 else _dose_at(scan.spec.high, row[first - 1], row[first])
-    hi = row[last][0] if last == len(row) - 1 else _dose_at(scan.spec.low, row[last], row[last + 1])
+    dose_lo, dose_hi = scan.doses[0], scan.doses[-1]
+    # Clipped only when the interval reaches the edge of the *scanned* grid: there the window may continue and the
+    # number is a lower bound. An unmeasurable neighbour (nothing printed, or too little contrast) is a different thing:
+    # the interval really does end before it, we just cannot interpolate the crossing.
+    low_edge, high_edge = near(row[first][0], dose_lo), near(row[last][0], dose_hi)
+    clipped = low_edge or high_edge
+    # A neighbour may also be missing because nothing measurable printed there; then the interval ends at the last
+    # measured dose without an interpolated crossing, and it is still bounded by the process, not by the scan.
+    lo = row[first][0] if low_edge or first == 0 else _dose_at(scan.spec.high, row[first - 1], row[first])
+    hi = row[last][0] if high_edge or last == len(row) - 1 else _dose_at(scan.spec.low, row[last], row[last + 1])
     if hi <= lo:                                  # the CD is not monotonic in dose here: no interval to report
         return FocusRow(defocus_nm, None, None, False)
     return FocusRow(defocus_nm, lo, hi, clipped)

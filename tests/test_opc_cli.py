@@ -80,3 +80,10 @@ def test_opc_help_documents_the_stages(capsys):
     assert exc.value.code == 0
     out = capsys.readouterr().out
     assert "model" in out and "inverse" in out and "--layer" in out
+
+
+def test_max_iter_must_be_a_positive_count(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["opc", "--case", "isolated_line", "--max-iter", "0"])
+    assert exc.value.code == 2
+    assert "positive integer" in capsys.readouterr().err

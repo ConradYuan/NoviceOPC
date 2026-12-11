@@ -21,6 +21,16 @@ from .common import Layout, Usage, add_inputs, add_process, derive_output, jsona
 STAGES = ("rule", "model", "inverse")
 
 
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"bad count {text!r}; expected a positive integer") from exc
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"bad count {text!r}; expected a positive integer")
+    return value
+
+
 def _bias(text: str) -> tuple[float, float]:
     space, _, value = text.partition(":")
     try:
@@ -45,7 +55,8 @@ def _parser() -> argparse.ArgumentParser:
                     help="rule stage: bias (nm) applied where the free space in front of an edge is SPACE nm; "
                          "repeatable, interpolated between the points")
     ap.add_argument("--sraf", action="store_true", help="place assist features before the main stage and keep them")
-    ap.add_argument("--max-iter", type=int, metavar="N", help="iteration cap for the model stage (default: 20)")
+    ap.add_argument("--max-iter", type=_positive_int, metavar="N",
+                    help="iteration cap for the model stage (default: 20)")
     ap.add_argument("--out", metavar="PATH", help="write the corrected mask here (default: <input>_opc.gds)")
     ap.add_argument("--report", metavar="PATH", help="write a JSON report here")
     ap.add_argument("-q", "--quiet", action="store_true", help="print nothing on success")
