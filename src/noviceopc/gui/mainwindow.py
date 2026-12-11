@@ -83,6 +83,7 @@ class MainWindow(QMainWindow):
     def _build_actions(self) -> None:
         self.act_open = QAction(self)
         self.act_save = QAction(self)
+        self.act_export = QAction(self)
         self.act_quit = QAction(self)
         self.act_fit = QAction(self)
         self.act_about = QAction(self)
@@ -95,6 +96,7 @@ class MainWindow(QMainWindow):
         self.act_edit.setChecked(True)
         self.act_open.triggered.connect(self.open_gds)
         self.act_save.triggered.connect(self.save_mask)
+        self.act_export.triggered.connect(self.export_view)
         self.act_quit.triggered.connect(self.close)
         self.act_fit.triggered.connect(self.canvas.fit)
         self.act_about.triggered.connect(self.about)
@@ -109,6 +111,7 @@ class MainWindow(QMainWindow):
         self.addToolBar(bar)
         bar.addAction(self.act_open)
         bar.addAction(self.act_save)
+        bar.addAction(self.act_export)
         bar.addSeparator()
         bar.addAction(self.act_edit)
         bar.addAction(self.act_draw)
@@ -136,6 +139,7 @@ class MainWindow(QMainWindow):
         m_file = self.menuBar().addMenu("")
         m_file.addAction(self.act_open)
         m_file.addAction(self.act_save)
+        m_file.addAction(self.act_export)
         m_file.addSeparator()
         m_file.addAction(self.act_quit)
         m_view = self.menuBar().addMenu("")
@@ -189,6 +193,7 @@ class MainWindow(QMainWindow):
         for menu, key in zip(self._menus, ("menu.file", "menu.view", "menu.help"), strict=True):
             menu.setTitle(tr(key))
         for act, key in [(self.act_open, "action.open_gds"), (self.act_save, "action.save_mask"),
+                         (self.act_export, "action.export_view"),
                          (self.act_quit, "action.quit"), (self.act_fit, "action.fit"),
                          (self.act_about, "action.about"), (self.act_edit, "tool.edit"),
                          (self.act_draw, "tool.draw"), (self.act_reset, "action.reset"),
@@ -286,7 +291,7 @@ class MainWindow(QMainWindow):
         self.progress.setVisible(busy)
         self.canvas.busy_text = what
         self.canvas.update()
-        for w in (self.canvas, self.act_reset, self.act_auto, self.act_save, self.act_fit):
+        for w in (self.canvas, self.act_reset, self.act_auto, self.act_save, self.act_export, self.act_fit):
             w.setEnabled(not busy)
         self.guide.set_interactive(not busy)
         self.params.set_interactive(not busy)
@@ -448,6 +453,21 @@ class MainWindow(QMainWindow):
             return
         write_polygons(path, self.canvas.frame.mask)
         self.statusBar().showMessage(tr("msg.saved").format(path=path, n=len(self.canvas.frame.mask)), 5000)
+
+    def export_view(self) -> None:
+        """Write what the canvas shows right now as a PNG.
+
+        Grabbing the widget is the honest way to export the figure: whatever is on screen -- aerial image, target,
+        contour, fragment handles, the current zoom -- is what lands in the file, with no second renderer to keep in
+        sync."""
+        path, _ = QFileDialog.getSaveFileName(self, tr("action.export_view"), "view.png", "PNG (*.png)")
+        if not path:
+            return
+        pix = self.canvas.grab()
+        if not pix.save(path, "PNG"):
+            QMessageBox.warning(self, tr("action.export_view"), tr("msg.export_failed").format(path=path))
+            return
+        self.statusBar().showMessage(tr("msg.exported").format(path=path, w=pix.width(), h=pix.height()), 5000)
 
     def about(self) -> None:
         QMessageBox.information(self, tr("action.about"), tr("msg.about").format(version=__version__))

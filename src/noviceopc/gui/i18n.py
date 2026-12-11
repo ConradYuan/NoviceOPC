@@ -8,6 +8,7 @@ ZH: dict[str, str] = {
     "menu.help": "帮助",
     "action.open_gds": "打开 GDS…",
     "action.save_mask": "保存掩模为 GDS…",
+    "action.export_view": "导出视图为 PNG…",
     "action.quit": "退出",
     "action.fit": "适应窗口",
     "action.about": "关于",
@@ -76,6 +77,8 @@ ZH: dict[str, str] = {
     "msg.node_too_large": "该工艺节点下版图太大：仿真网格 {nx}×{ny} 超过上限 {limit} 像素。"
                           "请先裁剪版图，或换一个像素更大的节点。",
     "msg.saved": "已写入 {path}（{n} 个多边形）",
+    "msg.exported": "已写入 {path}（{w}×{h} 像素）",
+    "msg.export_failed": "无法写入 {path}",
     "msg.about": "NoviceOPC {version}\n内置 LithoMask 内核（MIT 许可）\n物理：标量 Abbe 部分相干成像 + 恒定阈值光刻胶",
     "canvas.target": "目标",
     "canvas.mask": "掩模",
@@ -91,6 +94,7 @@ EN: dict[str, str] = {
     "menu.help": "Help",
     "action.open_gds": "Open GDS…",
     "action.save_mask": "Save mask as GDS…",
+    "action.export_view": "Export view as PNG…",
     "action.quit": "Quit",
     "action.fit": "Fit to window",
     "action.about": "About",
@@ -160,6 +164,8 @@ EN: dict[str, str] = {
     "msg.node_too_large": "Layout too large for this node: the simulation grid {nx}×{ny} exceeds {limit} pixels. "
                           "Clip the layout first, or pick a node with a larger pixel.",
     "msg.saved": "Wrote {path} ({n} polygons)",
+    "msg.exported": "Wrote {path} ({w}x{h} px)",
+    "msg.export_failed": "Could not write {path}",
     "msg.about": "NoviceOPC {version}\nBundles the LithoMask kernel (MIT licence)\n"
                 "Physics: scalar Abbe partially coherent imaging + constant-threshold resist",
     "canvas.target": "Target",

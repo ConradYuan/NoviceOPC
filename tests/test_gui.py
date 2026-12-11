@@ -262,3 +262,28 @@ def test_the_draw_tool_puts_the_rectangle_on_a_simulated_layer(win, tmp_path, mo
     assert win.canvas.engine.target[-1].key == (1, 0)
     assert len(win.polygons[(1, 0)]) == 5
     assert len(win.polygons[(2, 0)]) == 2                       # the reference layer is untouched
+
+
+def test_export_view_writes_what_is_on_screen(win, tmp_path, monkeypatch):
+    from PySide6.QtGui import QImage
+
+    from noviceopc.gui import mainwindow as mw
+    path = tmp_path / "view.png"
+    monkeypatch.setattr(mw.QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(path), "")))
+
+    win.export_view()
+
+    assert win.act_export.text()                        # retranslate gave it a label
+    assert path.exists() and path.stat().st_size > 0
+    image = QImage(str(path))
+    assert not image.isNull() and image.width() > 0 and image.height() > 0
+    assert "view.png" in win.statusBar().currentMessage()
+
+
+def test_export_view_is_a_no_op_when_the_dialog_is_cancelled(win, tmp_path, monkeypatch):
+    from noviceopc.gui import mainwindow as mw
+    monkeypatch.setattr(mw.QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: ("", "")))
+
+    win.export_view()
+
+    assert not list(tmp_path.iterdir())
