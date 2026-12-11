@@ -5,7 +5,6 @@ level beyond argparse, which keeps ``import noviceopc`` free of Qt and of the nu
 from __future__ import annotations
 
 import argparse
-import sys
 
 from .. import __version__
 
@@ -18,7 +17,7 @@ COMMANDS = {
     "selftest": "run the physics self-checks",
     "bench": "time the drag-edge preview frames",
 }
-_FORWARDING = ("bench", "demo", "gui", "nodes", "opc")      # these parse the leftovers themselves
+_FORWARDING = ("bench", "demo", "gui", "nodes", "opc", "simulate")      # these parse the leftovers themselves
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -51,8 +50,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "opc":
         from .opc import main as opc_main
         return opc_main(extra)
+    if args.command == "simulate":
+        from .simulate import main as simulate_main
+        return simulate_main(extra)
     if args.command == "selftest":
         from .selftest import main as selftest_main
         return selftest_main()
-    print(f"noviceopc {args.command}: not implemented yet", file=sys.stderr)
-    return 2
+    raise AssertionError(f"unhandled command {args.command!r}")    # every entry in COMMANDS dispatches above

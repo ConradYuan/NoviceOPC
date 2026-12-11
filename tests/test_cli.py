@@ -11,11 +11,6 @@ def test_no_command_prints_help_and_fails(capsys):
     assert "usage:" in capsys.readouterr().out
 
 
-def test_simulate_is_still_unimplemented(capsys):
-    assert main(["simulate"]) == 2
-    assert "not implemented" in capsys.readouterr().err
-
-
 def test_nodes_lists_every_preset(capsys):
     from noviceopc.process import NODES
     assert main(["nodes"]) == 0

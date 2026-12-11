@@ -9,29 +9,33 @@
 
 ---
 
-## M5 — 闭环：输入 → 修正 → 输出（0.2.0 的主线）
+## M5 — 闭环：输入 → 修正 → 输出（0.2.0 的主线，基本完成）
 
-**为什么**：现在只有 GUI 能真正用起来。README 里写着的 `simulate`、`opc` 两个子命令是空壳，调用返回
-"not implemented yet"；想拿它批处理一片版图，只能自己写 Python 调库。对「教学 + 轻量工程验证」这个定位来说，
-这是最大的缺口：没法在 CI 里跑、没法给别人一个「给我 GDS，还你修正后的 GDS」的命令。
+**为什么**：原来只有 GUI 能真正用起来。`simulate`、`opc` 两个子命令是空壳，想批处理一片版图只能自己写 Python 调库。
+对「教学 + 轻量工程验证」这个定位来说，这是最大的缺口：没法在 CI 里跑、没法给别人一个「给我 GDS，还你结果」的命令。
 
 **范围**
 
-1. 把 GDS 读写从 `gui/mainwindow.py` 提到 `process/layout_io.py`（gdstk 已在依赖里，kernel 也有 `Library` 封装），
-   GUI 和 CLI 共用同一套「读进多边形 / 写出库」的代码。
-2. `noviceopc simulate`：版图（GDS 或 `--case`）→ 空中像 + 印制轮廓 → 输出
-   - `--out-mask mask.gds`（印制轮廓写成版图）
-   - `--out-image aerial.png`（可选，走 `plots` 附加依赖）
-   - `--report json|csv`（每段碎片 EPE、rms / max、阈值、网格）
+1. ~~把 GDS 读写从 `gui/mainwindow.py` 提到 `process/layout_io.py`~~ **已完成（2026-12-11）**：`read_polygons` /
+   `write_polygons` / `layers_of` / `busiest_layer`，GUI 的打开与保存改走它。
+2. ~~`noviceopc simulate`~~ **已完成（2026-12-11）**：版图（GDS 或 `--case`）→ 印制轮廓 GDS + JSON 报告
+   （阈值、网格、EPE rms/max/mean、印出面积），`--quality draft|standard|high`，`--target` 把 EPE 量在另一份版图上
+   （检查修正后掩模的正确做法）。空中像 PNG 未做，留给第 4 项。
+   实测：dense_lines @ node_90，修正后掩模 vs 原图，high 档 EPE rms **1.40 nm**（`opc` 自己报的是 0.58 nm，
+   量在不同网格上，量级一致）。
 3. ~~`noviceopc opc`~~ **已完成（2026-12-11）**：`--stage rule|model|inverse`、`--sraf`、`--bias SPACE:NM`、
-   显式 `--layer L[:D]`、`--report` JSON。GDS 读写已抽到 `process/layout_io.py`，GUI 的打开 / 保存改走它。
-4. GUI 加「导出视图…」：当前画布导出 PNG（缩放、轮廓、EPE 标注都在图上），比截屏可靠。
+   显式 `--layer L[:D]`、`--report` JSON。
+4. GUI 加「导出视图…」：当前画布导出 PNG（缩放、轮廓、EPE 标注都在图上），比截屏可靠。**M5 剩下的唯一一项。**
+
+两个命令共用 `cli/common.py` 的输入解析（input / case / node / layer / tone），所以「多层必须 `--layer`、文件必须
+`--node`」只有一份实现。
 
 **验收**
 
-- `noviceopc opc in.gds --node node_45 --out fixed.gds` 在无显示环境下跑通，退出码 0 且 EPE rms 下降。
-- CI 加一条端到端用例：案例 → 导出 GDS → 再读回来 → `simulate`，三条命令串起来结果一致。
-- `simulate` / `opc` 在 `--help` 里能自解释，README 删掉「还在计划里」那句。
+- ~~`noviceopc opc in.gds --node node_45 --out fixed.gds` 在无显示环境下跑通，退出码 0 且 EPE rms 下降。~~
+- ~~`simulate` / `opc` 在 `--help` 里能自解释，README 删掉「还在计划里」那句。~~
+- CI 加一条端到端用例：案例 → 导出 GDS → 再读回来 → `simulate`，三条命令串起来结果一致。（测试里已有等价的分段用例，
+  串成一条 shell 流程还未做）
 - `import noviceopc` 仍然不加载 Qt（现有测试守着）。
 
 **风险**：多图层 GDS 的取舍规则（现在 GUI 取「图形最多的一层」，CLI 要显式 `--layer`，别让默认值猜错）。
@@ -92,8 +96,9 @@
 
 ## 建议的执行顺序
 
-1. ~~**M5 的 `opc` 子命令**~~（2026-12-11 完成）：纯复用 `correct`，收益最大、风险最低。
-2. **M5 的 `simulate` + GUI「导出视图 PNG」**：`layout_io` 已经就位，剩下把渲染结果落盘。
-3. **M6 工艺窗口**：新功能里教学价值最高的一个。
-4. **M7 误差报表**：成本低（只写测试与报告），但把「可信」这件事落到实处。
-5. **M8**：等功能面稳定再发 0.2.0，不要为发布赶工。
+1. ~~**M5 的 `opc` 子命令**~~（2026-12-11 完成）。
+2. ~~**M5 的 `simulate`**~~（2026-12-11 完成）：`layout_io` + `simulate` 都已就位，M5 只剩 GUI「导出视图 PNG」。
+3. **GUI「导出视图 PNG」**（M5 的收尾）：`QWidget.grab()` 即可，不引入新依赖，顺带解决 README 没有配图的问题。
+4. **M6 工艺窗口**：新功能里教学价值最高的一个。
+5. **M7 误差报表**：成本低（只写测试与报告），但把「可信」这件事落到实处。
+6. **M8**：等功能面稳定再发 0.2.0，不要为发布赶工。

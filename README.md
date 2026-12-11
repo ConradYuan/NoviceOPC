@@ -119,15 +119,25 @@ noviceopc gui --case contact --lang en
 noviceopc opc layout.gds --node node_45 --out fixed.gds              # 批处理 OPC
 noviceopc opc layout.gds --node node_45 --layer 1:0 --stage rule --sraf --bias 200:8
 noviceopc opc --case dense_lines --report report.json                # 教学案例，顺带存一份 JSON 报告
+
+noviceopc simulate layout.gds --node node_45 --out-print printed.gds # 按画出来的样子印（不做 OPC）
+noviceopc simulate --case line_end --quality draft --report report.json
+noviceopc simulate fixed.gds --node node_45 --target drawn.gds       # 检查修正后的掩模离目标有多远
 ```
 
-`opc` 是唯一会把结果写到磁盘的子命令：修正后的掩模写成 GDSII（`.oas` 也行，看后缀），`--report` 另外存一份 JSON
-（阈值、网格、EPE 前后、迭代日志、MRC）。它有两处故意不猜：读进来的版图有多层时必须显式给 `--layer L[:D]`，
-版图文件必须显式给 `--node`——版图本身不带扫描机，猜错这两样会安静地修正错的东西。`--stage` 可选
-`rule` / `model` / `inverse`，`--sraf` 先放辅助图形，`--bias SPACE:NM` 给 rule 阶段一张偏置表。
+`opc` 和 `simulate` 是会把结果写到磁盘的两个子命令。`opc` 写修正后的掩模，`simulate` 写**印制轮廓**——后者不做任何
+修正，所以把同一条命令在修正前后各跑一次，就能看到修正究竟买到了什么。`simulate --target` 把 EPE 量在另一份版图上
+而不是印出来的图形上，这才是检查一片修正过的掩模的正确做法：拿它去印，再问它离原来的图有多远。
 
-> `simulate` 子命令还在计划里，目前调用会返回「not implemented yet」。要看空中像和印制轮廓，请用下面的库接口
-> （或 GUI）。
+两者都支持 GDSII / OASIS（看后缀），`--report` 另存一份 JSON：阈值、网格、EPE 的 rms / max / mean、迭代日志
+（`opc`）、MRC（`opc`）、印出面积和 EPE 量的是谁（`simulate`）。
+
+两处故意不猜，两个命令一致：版图有多层时必须显式给 `--layer L[:D]`，版图文件必须显式给 `--node`——版图本身不带
+扫描机，猜错这两样会安静地做在错的东西上。`--stage rule|model|inverse`、`--sraf`、`--bias SPACE:NM` 属于 `opc`；
+`--quality draft|standard|high` 属于 `simulate`（默认 `high`，一次性出图不必省那点时间）。
+
+轮廓写进 GDS 时按 GDSII 惯例处理：超过 199 个顶点的边界会被自动拆成几块，所以文件里的多边形数可能多于报告里的
+轮廓数——几何是一样的，`simulate` 也会在 stderr 提示一句。
 
 ### 3. 作为库
 
