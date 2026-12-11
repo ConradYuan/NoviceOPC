@@ -72,3 +72,19 @@ def test_simulate_target_checks_a_correction(tmp_path):
     assert data["measurement"]["against"] == str(drawn)
     assert data["measurement"]["fragments"] == 22
     assert data["print"]["epe_nm"]["rms"] < 4.0        # the correction lands far closer than the 5+ nm it started at
+
+
+def test_simulate_target_layer_resolves_a_multi_layer_target(tmp_path, capsys):
+    """A case has no layers of its own, so a multi-layer --target used to ask for --layer -- which --case forbids."""
+    from noviceopc.process import case_by_key
+
+    target = tmp_path / "target.gds"
+    drawing = list(case_by_key("isolated_line").target())
+    write_polygons(target, drawing + [rectangle(300.0, -50.0, 400.0, 50.0, layer=2)])
+    args = ["simulate", "--case", "isolated_line", "--target", str(target), "--quality", "draft",
+            "--out-print", str(tmp_path / "p.gds")]
+
+    assert main(args) == 2
+    assert "--target-layer" in capsys.readouterr().err
+
+    assert main([*args, "--target-layer", "1", "-q"]) == 0

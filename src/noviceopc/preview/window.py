@@ -320,15 +320,26 @@ def _dose_at(cd_target: float, a: tuple[float, float], b: tuple[float, float]) -
 
 
 def _contiguous(rows: Sequence[FocusRow], best: FocusRow) -> list[FocusRow]:
-    """The rows next to `best` (itself included) that still have a dose interval."""
+    """The rows next to `best` (itself included) whose dose interval still overlaps its neighbour's.
+
+    Sharing a window needs one dose that works at both defocuses, so two adjacent rows with disjoint intervals do not
+    belong to the same window even when each has an interval of its own."""
     ordered = sorted(rows, key=lambda r: r.defocus_nm)
     i = ordered.index(best)
     lo = hi = i
-    while lo > 0 and ordered[lo - 1].dose_lo is not None:
+    while lo > 0 and _overlaps(ordered[lo - 1], ordered[lo]):
         lo -= 1
-    while hi < len(ordered) - 1 and ordered[hi + 1].dose_lo is not None:
+    while hi < len(ordered) - 1 and _overlaps(ordered[hi], ordered[hi + 1]):
         hi += 1
     return ordered[lo:hi + 1]
+
+
+def _overlaps(a: FocusRow, b: FocusRow) -> bool:
+    """True when some dose is inside the spec at both defocuses."""
+    a_lo, a_hi, b_lo, b_hi = a.dose_lo, a.dose_hi, b.dose_lo, b.dose_hi
+    if a_lo is None or a_hi is None or b_lo is None or b_hi is None:
+        return False
+    return max(a_lo, b_lo) <= min(a_hi, b_hi)
 
 
 def _trapezoid(rows: Sequence[FocusRow]) -> float:

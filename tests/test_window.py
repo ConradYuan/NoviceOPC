@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from noviceopc.preview import STANDARD, Probe, cd_along, default_probe, drawn_cd, mef, scan
+from noviceopc.preview import STANDARD, Point, Probe, Scan, Spec, cd_along, default_probe, drawn_cd, mef, scan
 from noviceopc.process import case_by_key
 
 DOSES = (0.96, 1.00, 1.04)
@@ -83,3 +83,18 @@ def test_cd_is_not_measured_where_nothing_prints():
     far = Probe(0.0, 2000.0)                       # outside the printed line
     assert cd_along(aerial, case.recipe.threshold(), grid, far, case.recipe.tone) is None
     assert default_probe(case.target()).x == pytest.approx(0.0)
+
+
+def test_rows_that_share_no_dose_do_not_share_a_window():
+    """Each row can have an in-spec interval and still not belong to the same window: no single dose works at both."""
+    spec = Spec(100.0, 5.0)                                   # 95..105 nm
+    points = (                                                # in spec near dose 1 at z=0, near 1.03 at z=25
+        Point(0.99, 0.0, 100.5), Point(1.00, 0.0, 100.0),
+        Point(1.03, 25.0, 100.0), Point(1.04, 25.0, 100.5),
+    )
+    result = Scan(Probe(0.0, 0.0), (0.99, 1.0, 1.03, 1.04), (0.0, 25.0), points, 90.0, spec, "clear_field")
+
+    window = result.window()
+
+    assert window.rows[0].dose_lo is not None and window.rows[1].dose_lo is not None   # both rows in spec
+    assert window.dof_nm == 0.0                               # ... but at disjoint doses, so no shared window

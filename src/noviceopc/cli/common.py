@@ -119,8 +119,12 @@ def load(args: argparse.Namespace) -> Layout:
                   tuple(chosen))
 
 
-def read_selected(path: str | Path, wanted: list[Layer] | None = None) -> tuple[list[Polygon], list[Layer]]:
-    """Read a layout and keep `wanted` layers, or the only one it has. Never a guess among several."""
+def read_selected(path: str | Path, wanted: list[Layer] | None = None,
+                  flag: str = "--layer") -> tuple[list[Polygon], list[Layer]]:
+    """Read a layout and keep `wanted` layers, or the only one it has. Never a guess among several.
+
+    `flag` is the option the error message names, so a reader asking for a second file can be told about
+    ``--target-layer`` rather than about ``--layer``, which belongs to the input."""
     p = Path(path)
     try:
         polys = read_polygons(p, merge=False)
@@ -128,12 +132,13 @@ def read_selected(path: str | Path, wanted: list[Layer] | None = None) -> tuple[
         raise Usage(f"{p}: {exc}") from exc
     if not polys:
         raise Usage(f"{p}: no polygons")
-    chosen = _layers_to_use(p, polys, wanted)
+    chosen = _layers_to_use(p, polys, wanted, flag)
     grouped = layers_of(polys)
     return [q for k in chosen for q in grouped[k]], chosen
 
 
-def _layers_to_use(path: Path, target: list[Polygon], wanted: list[Layer] | None) -> list[Layer]:
+def _layers_to_use(path: Path, target: list[Polygon], wanted: list[Layer] | None,
+                   flag: str = "--layer") -> list[Layer]:
     """The layers to work on: the ones asked for, or the only one the file has -- never a guess among several."""
     grouped = layers_of(target)
     if wanted:
@@ -145,7 +150,7 @@ def _layers_to_use(path: Path, target: list[Polygon], wanted: list[Layer] | None
     if len(grouped) == 1:
         return list(grouped)
     have = ", ".join(f"{k[0]}:{k[1]} ({len(v)} polygon(s))" for k, v in sorted(grouped.items()))
-    raise Usage(f"{path}: {len(grouped)} layers ({have}); pass --layer L[:D] to choose which to work on")
+    raise Usage(f"{path}: {len(grouped)} layers ({have}); pass {flag} L[:D] to choose which to work on")
 
 
 def derive_output(args: argparse.Namespace, tag: str) -> Path:

@@ -19,7 +19,18 @@ from ..kernel.opc.fragments import fragment_polygons
 from ..kernel.resist import extract_contours
 from ..preview import TIERS, engine_for
 from ..process.layout_io import write_polygons
-from .common import Layout, Usage, add_inputs, add_process, derive_output, jsonable, load, read_selected, source_text
+from .common import (
+    Layout,
+    Usage,
+    add_inputs,
+    add_process,
+    derive_output,
+    jsonable,
+    load,
+    parse_layer,
+    read_selected,
+    source_text,
+)
 
 SEARCH_NM = 150.0                  # how far along the normal an edge is looked for (the preview's default)
 
@@ -39,6 +50,9 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("--target", metavar="PATH",
                     help="measure the placement error against this layout instead of against the printed mask; "
                          "pass the drawing a corrected mask is supposed to reproduce")
+    ap.add_argument("--target-layer", metavar="L[:D]", type=parse_layer, action="append",
+                    help="layer of the --target file (repeatable); defaults to the input's own layers, which is why it "
+                         "is only needed when the target does not carry them")
     ap.add_argument("--quality", choices=tuple(TIERS), default="high",
                     help="preview quality tier: draft is fast and rough, high is slow and padded (default: high)")
     ap.add_argument("--out-print", metavar="PATH",
@@ -87,9 +101,15 @@ def _epe_against(target: list, frame, engine) -> np.ndarray:
 def main(argv: Sequence[str] | None = None) -> int:
     ap = _parser()
     args = ap.parse_args(argv)
+    if args.target_layer and not args.target:
+        print("--target-layer picks a layer of --target; give --target PATH too", file=sys.stderr)
+        return 2
     try:
         layout = load(args)
-        compare_to = read_selected(args.target, list(layout.keys) or None)[0] if args.target else None
+        compare_to = None
+        if args.target:
+            wanted = args.target_layer or (list(layout.keys) or None)
+            compare_to = read_selected(args.target, wanted, flag="--target-layer")[0]
     except Usage as exc:
         print(exc, file=sys.stderr)
         return 2
