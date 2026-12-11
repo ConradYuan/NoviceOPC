@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import NDArray
 from shapely.ops import unary_union
 
 from ..kernel.geometry import Polygon
@@ -52,7 +53,9 @@ class PreviewEngine:
         self.pm = ProcessModel(imager, resist, tone, pixel, margin)
         self.fl: FragmentedLayout = fragment_polygons(self.target, self._frag_opts)
         self.grid: Grid = self.pm.grid_for(self.fl.polys)
-        self.deltas = np.zeros(len(self.fl.frags))
+        # Annotated rather than inferred: numpy's stubs infer a fixed 1-D shape from np.zeros(n), and every expression
+        # that reassigns this (np.clip in the GUI's auto step, np.zeros in set_target) then trips the type check.
+        self.deltas: NDArray[np.float64] = np.zeros(len(self.fl.frags))
         self._mask: list[Polygon] | None = None
         self._t: np.ndarray | None = None
         self._quality = quality
