@@ -115,9 +115,19 @@ noviceopc demo dense_lines --no-opc
 noviceopc selftest                 # 物理自检（解析解对拍等）
 noviceopc bench --tiers draft,standard --repeats 20   # 拖边单帧耗时
 noviceopc gui --case contact --lang en
+
+noviceopc opc layout.gds --node node_45 --out fixed.gds              # 批处理 OPC
+noviceopc opc layout.gds --node node_45 --layer 1:0 --stage rule --sraf --bias 200:8
+noviceopc opc --case dense_lines --report report.json                # 教学案例，顺带存一份 JSON 报告
 ```
 
-> `simulate` 和 `opc` 两个子命令还在计划里，目前调用会返回「not implemented yet」。要批处理版图请先用下面的库接口。
+`opc` 是唯一会把结果写到磁盘的子命令：修正后的掩模写成 GDSII（`.oas` 也行，看后缀），`--report` 另外存一份 JSON
+（阈值、网格、EPE 前后、迭代日志、MRC）。它有两处故意不猜：读进来的版图有多层时必须显式给 `--layer L[:D]`，
+版图文件必须显式给 `--node`——版图本身不带扫描机，猜错这两样会安静地修正错的东西。`--stage` 可选
+`rule` / `model` / `inverse`，`--sraf` 先放辅助图形，`--bias SPACE:NM` 给 rule 阶段一张偏置表。
+
+> `simulate` 子命令还在计划里，目前调用会返回「not implemented yet」。要看空中像和印制轮廓，请用下面的库接口
+> （或 GUI）。
 
 ### 3. 作为库
 
@@ -150,6 +160,8 @@ print(result.epe_before["rms"], "->", result.epe_after["rms"])
 
 `Recipe` 是工艺的唯一描述：光学（`Optics`）、像素、边距、掩模明暗场、锚定特征尺寸。`Case` 是教学版图加它对应的 `Recipe`，`Node` 是某一代扫描机的 `Recipe` 模板——掩模明暗场和锚定图形属于版图而不属于节点，所以节点要配合案例才成为完整的 `Recipe`。
 
+版图读写（GDSII / OASIS）在 `noviceopc.process.layout_io`：`read_polygons(path)` 把层次展平成 nm 的 `Polygon` 列表（保留层号），`write_polygons(path, polys)` 反过来写成一个单胞。GUI 和 `noviceopc opc` 用的是同一套代码。
+
 ## 物理模型
 
 - **成像**：标量 Abbe 部分相干成像。Hopkins 交叉传递系数（TCC）做 SOCS 核分解，预览时按质量档位只保留能量占比前几的核。
@@ -169,7 +181,7 @@ print(result.epe_before["rms"], "->", result.epe_after["rms"])
 ```
 src/noviceopc/
   kernel/      vendor 的 LithoMask 内核（optics / resist / geometry / layout / opc），不做 lint 和类型检查
-  process/     工艺层：Recipe / Optics / Case / Node、节点与案例预设、锚定阈值。无 Qt
+  process/     工艺层：Recipe / Optics / Case / Node、节点与案例预设、锚定阈值、版图读写。无 Qt
   preview/     拖边预览：碎片↔屏幕映射、ROI 增量光栅化、三档质量、引擎工厂。无 Qt
   cli/         每个子命令一个模块，惰性分发
   gui/         Qt 前端：canvas（画布）、session（后台线程）、panels/（五个页签）、mainwindow（装配）

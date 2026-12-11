@@ -25,11 +25,11 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..kernel.geometry import Polygon, bbox_of, rectangle
-from ..kernel.layout import Library
 from ..kernel.optics import Grid
 from ..kernel.resist import ConstantThreshold
 from ..preview import TIERS, PreviewEngine, Quality, layout_extent
 from ..process import CASES, Case, Node, Optics, Recipe, case_by_key, node_by_key, node_matching
+from ..process.layout_io import read_polygons, write_polygons
 from .canvas import MAX_BIAS, PreviewCanvas
 from .i18n import LANGUAGES, language, set_language, tr
 from .panels.cases import CasesPanel
@@ -429,7 +429,7 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
-            polys = Library.read_gds(path).flatten()
+            polys = read_polygons(path)
         except Exception as exc:                                        # noqa: BLE001 - reported to the user
             QMessageBox.warning(self, tr("action.open_gds"), tr("msg.open_failed").format(path=path, error=exc))
             return
@@ -446,10 +446,7 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, tr("action.save_mask"), "mask.gds", "GDSII (*.gds)")
         if not path or self.canvas.frame is None:
             return
-        lib = Library("NOVICEOPC")
-        cell = lib.new_cell("MASK")
-        cell.add(*self.canvas.frame.mask)
-        lib.write_gds(path)
+        write_polygons(path, self.canvas.frame.mask)
         self.statusBar().showMessage(tr("msg.saved").format(path=path, n=len(self.canvas.frame.mask)), 5000)
 
     def about(self) -> None:

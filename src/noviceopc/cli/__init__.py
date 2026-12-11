@@ -18,7 +18,7 @@ COMMANDS = {
     "selftest": "run the physics self-checks",
     "bench": "time the drag-edge preview frames",
 }
-_FORWARDING = ("bench", "demo", "gui", "nodes")      # these parse the leftovers themselves
+_FORWARDING = ("bench", "demo", "gui", "nodes", "opc")      # these parse the leftovers themselves
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -48,6 +48,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "bench":
         from .bench import main as bench_main
         return bench_main(extra)
+    if args.command == "opc":
+        from .opc import main as opc_main
+        return opc_main(extra)
     if args.command == "selftest":
         from .selftest import main as selftest_main
         return selftest_main()

@@ -11,8 +11,8 @@ def test_no_command_prints_help_and_fails(capsys):
     assert "usage:" in capsys.readouterr().out
 
 
-def test_unimplemented_command_reports_and_fails(capsys):
-    assert main(["opc"]) == 2
+def test_simulate_is_still_unimplemented(capsys):
+    assert main(["simulate"]) == 2
     assert "not implemented" in capsys.readouterr().err
 
 

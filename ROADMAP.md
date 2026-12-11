@@ -23,8 +23,8 @@
    - `--out-mask mask.gds`（印制轮廓写成版图）
    - `--out-image aerial.png`（可选，走 `plots` 附加依赖）
    - `--report json|csv`（每段碎片 EPE、rms / max、阈值、网格）
-3. `noviceopc opc`：`--stages rule|model|inverse` + `--sraf`，复用 `kernel.opc.engine.correct`，
-   输出修正后 GDS + before/after EPE + 迭代日志 + MRC 结果；`--progress` 打到 stderr，不污染管道。
+3. ~~`noviceopc opc`~~ **已完成（2026-12-11）**：`--stage rule|model|inverse`、`--sraf`、`--bias SPACE:NM`、
+   显式 `--layer L[:D]`、`--report` JSON。GDS 读写已抽到 `process/layout_io.py`，GUI 的打开 / 保存改走它。
 4. GUI 加「导出视图…」：当前画布导出 PNG（缩放、轮廓、EPE 标注都在图上），比截屏可靠。
 
 **验收**
@@ -92,8 +92,8 @@
 
 ## 建议的执行顺序
 
-1. **M5 的 `opc` 子命令**（半天到一天）：纯复用 `correct`，收益最大、风险最低，直接让 README 少一句「未实现」。
-2. **M5 的 `simulate` + `layout_io` 抽取**：顺手把 GUI 里的 GDS 代码挪到 process 层，两边共用。
+1. ~~**M5 的 `opc` 子命令**~~（2026-12-11 完成）：纯复用 `correct`，收益最大、风险最低。
+2. **M5 的 `simulate` + GUI「导出视图 PNG」**：`layout_io` 已经就位，剩下把渲染结果落盘。
 3. **M6 工艺窗口**：新功能里教学价值最高的一个。
 4. **M7 误差报表**：成本低（只写测试与报告），但把「可信」这件事落到实处。
 5. **M8**：等功能面稳定再发 0.2.0，不要为发布赶工。
