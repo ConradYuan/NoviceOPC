@@ -8,7 +8,23 @@ from .factory import engine_for, layout_extent
 from .mapping import ViewTransform, drag_delta, fragment_layers, fragment_segments, hit_test
 from .quality import DRAFT, HIGH, STANDARD, TIERS, Quality
 from .raster import rasterize_block
+from .window import (
+                     DEFAULT_DEFOCUS,
+                     DEFAULT_DOSES,
+                     FocusRow,
+                     Point,
+                     Probe,
+                     Scan,
+                     Spec,
+                     Window,
+                     cd_along,
+                     default_probe,
+                     drawn_cd,
+                     mef,
+                     scan,
+)
 
-__all__ = ["DRAFT", "HIGH", "STANDARD", "TIERS", "Frame", "PreviewEngine", "Quality", "ViewTransform",
-           "drag_delta", "engine_for", "fragment_layers", "fragment_segments", "hit_test", "layout_extent",
-           "rasterize_block"]
+__all__ = ["DEFAULT_DEFOCUS", "DEFAULT_DOSES", "DRAFT", "HIGH", "STANDARD", "TIERS", "FocusRow", "Frame", "Point",
+           "PreviewEngine", "Probe", "Quality", "Scan", "Spec", "ViewTransform", "Window", "cd_along", "default_probe",
+           "drag_delta", "drawn_cd", "engine_for", "fragment_layers", "fragment_segments", "hit_test", "layout_extent",
+           "mef", "rasterize_block", "scan"]

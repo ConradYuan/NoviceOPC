@@ -287,3 +287,28 @@ def test_export_view_is_a_no_op_when_the_dialog_is_cancelled(win, tmp_path, monk
     win.export_view()
 
     assert not list(tmp_path.iterdir())
+
+
+def test_process_window_tab_scans_and_draws(win):
+    panel = win.process_window
+    assert win.tabs.count() == 6
+    assert panel.recipe is not None and panel.target           # the window knows what is on screen
+
+    panel.sp_span.setValue(25.0)
+    panel.sp_steps.setValue(3)
+    panel.sp_dose.setValue(4.0)
+    panel.sp_dose_steps.setValue(3)
+    panel.run_scan()
+    assert panel.busy
+    deadline = time.monotonic() + 120.0
+    while panel.busy and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.005)
+    QApplication.processEvents()
+
+    assert not panel.busy
+    assert panel.scan is not None and panel.mef is not None
+    assert panel.view.scan is panel.scan
+    report = panel.txt.toPlainText()
+    assert "MEEF" in report and "DOF" in report.upper() or "焦深" in report
+    assert panel.view.grab().width() > 0                       # the curves painted without a crash

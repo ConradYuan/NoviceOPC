@@ -97,12 +97,15 @@ noviceopc gui [--case KEY] [--lang zh|en]
 | 换工艺节点 | 「参数」页第一行下拉，500 nm g 线到 22 nm EUV 共 10 套 |
 | 导入 / 导出 | 「打开 GDS…」读版图，「保存掩模为 GDS…」把当前修正后的掩模写出去，「导出视图为 PNG…」把画布上此刻的画面存成图片（空中像、目标与轮廓、当前的缩放都在里面，不需要另装绘图库） |
 
-右侧五个页签：
+右侧六个页签：
 
 - **向导**：六步，每步带一个按钮直接执行那一步（载入案例、抬高阈值、选中 EPE 最差的碎片、自动修正…）。
 - **参数**：波长、NA、光源形状（常规 / 环形 / 偶极 / 四极）、浸没折射率、离焦、光刻胶阈值；下面三行是算出来的量（最小可分辨线距、像素、仿真边距）。改了光学参数会按新的光学重新锚定阈值。
 - **案例**：五个教学版图（孤立线、密集线、线端、T 型结、接触孔）。
 - **图层**：版图里的每一层一行，两个独立的勾——「显示」决定画不画，「仿真」决定印不印。可以只勾一项，也可以同时勾多项一起仿真；导入 GDS 后默认全部显示、图形最多的一层参与仿真。取消勾选最后一层仿真会被拒绝，状态栏给出提示。隐藏一层只是不画它，它仍然参与仿真，空中像不会变；被隐藏图层上的碎片也选不中。
+- **工艺窗口**：剂量 × 离焦扫描，画 Bossung 曲线（每条曲线一个剂量），给出焦深 DOF、曝光裕度 EL、窗口面积、
+  MEEF 和最佳焦面。绿色带是 CD 容差；曲线断开的地方表示那个剂量/离焦下已经没有可测量的印制图形（像桥连或对比度
+  太低）。扫描跑在后台线程，不卡界面。
 - **术语**：中英对照。
 
 ### 2. 命令行
@@ -123,6 +126,9 @@ noviceopc opc --case dense_lines --report report.json                # 教学案
 noviceopc simulate layout.gds --node node_45 --out-print printed.gds # 按画出来的样子印（不做 OPC）
 noviceopc simulate --case line_end --quality draft --report report.json
 noviceopc simulate fixed.gds --node node_45 --target drawn.gds       # 检查修正后的掩模离目标有多远
+
+noviceopc pw --case dense_lines                                      # 工艺窗口（Bossung + DOF/EL + MEEF）
+noviceopc pw layout.gds --node node_45 --layer 1:0 --probe 0,-300 --defocus=-60,0,60
 ```
 
 `opc` 和 `simulate` 是会把结果写到磁盘的两个子命令。`opc` 写修正后的掩模，`simulate` 写**印制轮廓**——后者不做任何
@@ -132,12 +138,16 @@ noviceopc simulate fixed.gds --node node_45 --target drawn.gds       # 检查修
 两者都支持 GDSII / OASIS（看后缀），`--report` 另存一份 JSON：阈值、网格、EPE 的 rms / max / mean、迭代日志
 （`opc`）、MRC（`opc`）、印出面积和 EPE 量的是谁（`simulate`）。
 
-两处故意不猜，两个命令一致：版图有多层时必须显式给 `--layer L[:D]`，版图文件必须显式给 `--node`——版图本身不带
+两处故意不猜，三个命令一致：版图有多层时必须显式给 `--layer L[:D]`，版图文件必须显式给 `--node`——版图本身不带
 扫描机，猜错这两样会安静地做在错的东西上。`--stage rule|model|inverse`、`--sraf`、`--bias SPACE:NM` 属于 `opc`；
 `--quality draft|standard|high` 属于 `simulate`（默认 `high`，一次性出图不必省那点时间）。
 
 轮廓写进 GDS 时按 GDSII 惯例处理：超过 199 个顶点的边界会被自动拆成几块，所以文件里的多边形数可能多于报告里的
 轮廓数——几何是一样的，`simulate` 也会在 stderr 提示一句。
+
+`pw` 量的是**一个特征**的 CD：用 `--probe X,Y` 指定一个落在该特征里的点（默认取版图包围盒中心，所以线端案例那种
+中心落在间隙里的版图需要自己给）。剂量按「抬高曝光 = 降低阈值」处理（阈值除以相对剂量），离焦走真正的成像相位；
+容差默认 ±10%，以名义（剂量 1.0、焦面 0）的印制 CD 为基准。EL/DOF 前面带「≥」表示扫的网格不够宽、真实窗口更大。
 
 ### 3. 作为库
 
@@ -183,7 +193,9 @@ print(result.epe_before["rms"], "->", result.epe_after["rms"])
 
 - **离焦相位的绝对符号未验证**。对实掩模 `I(+z) ≡ I(−z)` 是物理必然，强度上不可观测，只能靠 attPSM 或商用工具对拍。上游代码里就标着 `TODO-VERIFY`。
 - **相干照明下核截断近似本身有约 5.6% 的强度误差**（核按 J₁(x)/x 缓慢衰减）。部分相干源好得多；以后加相干模式要重测。
-- 标量模型：**没有**偏振、矢量成像、EUV 掩模三维效应。4× 缩倍、MEEF、过程窗口也尚未实现。
+- 标量模型：**没有**偏振、矢量成像、EUV 掩模三维效应。4× 缩倍（掩模尺寸 = 版图尺寸）也尚未实现。
+- 工艺窗口里的剂量只是阈值缩放（`threshold / dose`），不含真实的光源剂量波动与光刻胶化学放大噪声；MEEF 用
+  「把版图整体 offset ±5%」的方式测，对孤立特征准确，对靠得很近的图形会把邻近效应一起算进斜率。
 - 预览场是周期边界，所以边距要保证场宽不小于一个核域；节点预设的 `margin` 就是为此设的。
 
 ## 项目结构
@@ -194,7 +206,7 @@ src/noviceopc/
   process/     工艺层：Recipe / Optics / Case / Node、节点与案例预设、锚定阈值、版图读写。无 Qt
   preview/     拖边预览：碎片↔屏幕映射、ROI 增量光栅化、三档质量、引擎工厂。无 Qt
   cli/         每个子命令一个模块，惰性分发
-  gui/         Qt 前端：canvas（画布）、session（后台线程）、panels/（五个页签）、mainwindow（装配）
+  gui/         Qt 前端：canvas（画布）、session（后台线程）、panels/（六个页签）、mainwindow（装配）
 run.py                    免安装启动器（探测解释器，跨平台）
 tests/                    pytest + ruff + mypy 门禁
 ```
@@ -208,6 +220,7 @@ pip install -e ".[dev]"
 python -m noviceopc selftest          # 物理自检
 python -m pytest -q                   # 含 ruff 与 mypy 门禁（tests/test_static.py）
 python -m noviceopc bench             # 拖边单帧耗时
+python -m noviceopc pw --case dense_lines   # 工艺窗口
 ```
 
 拖边预览的预算是单帧 100 ms。在开发机上（5 线 / pitch 180 / 宽 90 / 长 1000 / pixel 8 / margin 480，193 nm NA 1.35 环形照明）实测 p95：draft 34 ms、standard 66 ms、high 1480 ms。`high` 档用 `padded` 边界，帧耗时约为 standard 的 20 倍，只在松手后和导出时用。三档只在 `energy / supersample / boundary` 上区分，不动 `pixel`——换像素会让核缓存失效并触发整场重光栅化。

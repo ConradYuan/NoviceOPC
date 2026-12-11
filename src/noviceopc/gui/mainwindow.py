@@ -37,6 +37,7 @@ from .panels.glossary import GlossaryPanel
 from .panels.guide import GuidePanel
 from .panels.layers import LayersPanel
 from .panels.params import ParamsPanel
+from .panels.window import WindowPanel
 from .session import Prepared, Session
 
 Layer = tuple[int, int]
@@ -153,10 +154,11 @@ class MainWindow(QMainWindow):
         self.params = ParamsPanel()
         self.cases = CasesPanel()
         self.layers = LayersPanel()
+        self.process_window = WindowPanel()
         self.glossary = GlossaryPanel()
         self.tabs = QTabWidget(self)
         self.tabs.setMinimumWidth(380)
-        for panel in (self.guide, self.params, self.cases, self.layers, self.glossary):
+        for panel in (self.guide, self.params, self.cases, self.layers, self.process_window, self.glossary):
             self.tabs.addTab(panel, "")
         self.guide.actionRequested.connect(self._do_step)
         self.params.opticsEdited.connect(self._on_optics_edited)
@@ -203,10 +205,11 @@ class MainWindow(QMainWindow):
         self.lbl_language.setText(tr("label.language"))
         for i, name in enumerate(TIERS):
             self.cmb_quality.setItemText(i, tr(f"quality.{name}"))
-        for i, key in enumerate(("tab.guide", "tab.params", "tab.cases", "tab.layers", "tab.glossary")):
+        for i, key in enumerate(("tab.guide", "tab.params", "tab.cases", "tab.layers", "tab.window",
+                                 "tab.glossary")):
             self.tabs.setTabText(i, tr(key))
         self.lbl_hint.setText(tr("status.hint"))
-        for panel in (self.guide, self.params, self.cases, self.layers, self.glossary):
+        for panel in (self.guide, self.params, self.cases, self.layers, self.process_window, self.glossary):
             panel.retranslate()
         self._update_status()
 
@@ -274,6 +277,7 @@ class MainWindow(QMainWindow):
         self.canvas.set_engine(prepared.engine)
         self.params.sync(prepared.engine)
         self._sync_layers()
+        self._sync_window()
         self.canvas.render_now()
         if prepared.case is not None:
             self.session.prewarm([c.recipe for c in CASES])
@@ -297,6 +301,7 @@ class MainWindow(QMainWindow):
         self.params.set_interactive(not busy)
         self.cases.set_interactive(not busy)
         self.layers.setEnabled(not busy)
+        self.process_window.set_interactive(not busy)
         if busy:
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             self.statusBar().showMessage(what or "")
@@ -308,6 +313,10 @@ class MainWindow(QMainWindow):
     def _target(self) -> list[Polygon]:
         """What the engine prints: every polygon on a layer the user ticked for simulation."""
         return [p for key in sorted(self.simulated) for p in self.polygons.get(key, [])]
+
+    def _sync_window(self) -> None:
+        """Tell the process-window tab what to scan: what is on screen, on the simulated layers."""
+        self.process_window.set_inputs(self._recipe(), self._target())
 
     def _sync_layers(self) -> None:
         """Push the layout, its visibility and its simulation set out to the canvas and the Layers tab."""
@@ -327,6 +336,7 @@ class MainWindow(QMainWindow):
         self.canvas.selectionChanged.emit(None)
         self.canvas.fit()
         self._sync_layers()
+        self._sync_window()
         self.canvas.render_now()
         return True
 
@@ -375,9 +385,11 @@ class MainWindow(QMainWindow):
         self.params.show_node(node_matching(eng.imager))     # the optics no longer match any preset: say so
         self.canvas.request_render()
         self.params.schedule_reanchor()
+        self._sync_window()
 
     def _on_threshold_edited(self, value: float) -> None:
         self._eng().set_resist(ConstantThreshold(value))
+        self._sync_window()
         self.canvas.request_render()
 
     def _reanchor(self) -> None:

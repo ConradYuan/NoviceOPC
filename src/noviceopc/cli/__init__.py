@@ -12,12 +12,13 @@ COMMANDS = {
     "gui": "start the graphical editor",
     "simulate": "simulate the aerial image and resist print of a layout",
     "opc": "run OPC on a layout and write the corrected mask",
+    "pw": "scan dose and defocus, and report the process window",
     "demo": "run the bundled teaching cases",
     "nodes": "list the process-node presets",
     "selftest": "run the physics self-checks",
     "bench": "time the drag-edge preview frames",
 }
-_FORWARDING = ("bench", "demo", "gui", "nodes", "opc", "simulate")      # these parse the leftovers themselves
+_FORWARDING = ("bench", "demo", "gui", "nodes", "opc", "pw", "simulate")   # these parse the leftovers themselves
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -53,6 +54,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "simulate":
         from .simulate import main as simulate_main
         return simulate_main(extra)
+    if args.command == "pw":
+        from .pw import main as pw_main
+        return pw_main(extra)
     if args.command == "selftest":
         from .selftest import main as selftest_main
         return selftest_main()
