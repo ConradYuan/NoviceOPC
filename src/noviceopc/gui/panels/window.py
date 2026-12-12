@@ -4,16 +4,18 @@ The scan itself is `preview.window.scan` -- the same function `noviceopc pw` cal
 because one defocus costs an imaging step. The tab only owns the controls, the picture and the numbers."""
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPalette, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPalette, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QGridLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QTextBrowser,
     QVBoxLayout,
@@ -27,97 +29,222 @@ from ..i18n import tr
 from ..loader import Task, submit
 
 CURVE_COLORS = ("#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f")
+IN_SPEC = QColor(120, 190, 120, 120)
+IN_SPEC_EDGE = QColor(52, 140, 86)
+
+
+def _nice_ticks(lo: float, hi: float, count: int = 3) -> list[float]:
+    """Round tick values inside [lo, hi]: 1/2/2.5/5 x 10^k, which is what keeps the labels from being 1.37 and 4.11."""
+    span = hi - lo
+    if span <= 0.0 or not math.isfinite(span):
+        return [lo]
+    raw = span / max(count - 1, 1)
+    magnitude = 10.0 ** math.floor(math.log10(raw))
+    ratio = raw / magnitude                                  # in [1, 10)
+    # Largest round step that still gives `count` ticks: rounding up would leave a span of 150 with a single tick.
+    multiplier = max((mult for mult in (1.0, 2.0, 2.5, 5.0, 10.0) if mult <= ratio), default=1.0)
+    step = multiplier * magnitude
+    ticks, value = [], math.ceil(lo / step) * step
+    while value <= hi + 1e-9:
+        ticks.append(round(value, 10))
+        value += step
+    return ticks
+
+
+def _spread(labels: list[list], top: float, bottom: float, gap: float = 13.0) -> None:
+    """Push stacked curve labels apart, in place, so no two of them overlap and none leaves the plot."""
+    if not labels:
+        return
+    labels.sort(key=lambda item: item[0])
+    for i in range(1, len(labels)):
+        labels[i][0] = max(labels[i][0], labels[i - 1][0] + gap)
+    overflow = labels[-1][0] - bottom
+    if overflow > 0.0:
+        for item in labels:
+            item[0] -= overflow
+    if labels[0][0] < top:
+        for item in labels:
+            item[0] += top - labels[0][0]
 
 
 class BossungView(QWidget):
-    """Bossung curves: printed CD against defocus, one curve per dose, with the CD spec band behind them."""
+    """Two stacked plots that answer two questions.
+
+    Top: the Bossung curves -- printed CD against defocus, one curve per dose, with the CD spec band behind them.
+    Bottom: the process window itself -- for every defocus, the range of relative dose that keeps the CD in spec.
+    The shaded ribbon is the thing the numbers describe, so "where is the window" stops being an act of imagination."""
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.scan: Scan | None = None
-        self.setMinimumHeight(230)
+        self.setMinimumHeight(420)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def set_scan(self, result: Scan | None) -> None:
         self.scan = result
         self.update()
 
+    # ------------------------------------------------------------------ painting
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         palette = self.palette()
+        base = palette.color(QPalette.ColorRole.Base)
+        text = palette.color(QPalette.ColorRole.WindowText)
         painter.fillRect(self.rect(), palette.color(QPalette.ColorRole.Window))
-        plot = QRectF(self.rect().adjusted(54, 14, -74, -34))
-        painter.fillRect(plot, palette.color(QPalette.ColorRole.Base))
-        if self.scan is None or not self.scan.points:
-            painter.setPen(palette.color(QPalette.ColorRole.WindowText))
+        result = self.scan
+        if result is None or not result.points:
+            painter.setPen(text)
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, tr("win.none"))
             return
 
-        result = self.scan
-        cds = [p.cd_nm for p in result.points if p.cd_nm is not None] + [result.spec.low, result.spec.high]
-        lo, hi = min(cds), max(cds)
-        pad = 0.08 * max(hi - lo, 1.0)
-        lo, hi = lo - pad, hi + pad
-        zs = result.defocuses
-        z_lo, z_hi = min(zs), max(zs)
+        font = QFont(self.font())
+        font.setPointSizeF(max(8.0, font.pointSizeF() - 0.5))
+        painter.setFont(font)
+        tick_font = QFont(font)
+        tick_font.setPointSizeF(max(7.5, font.pointSizeF() - 1.0))
+
+        left, right, top, bottom, gap = 48.0, 56.0, 20.0, 34.0, 28.0
+        width = max(80.0, self.width() - left - right)
+        available = max(180.0, self.height() - top - bottom)
+        boss_h = max(90.0, (available - gap) * 0.58)
+        boss = QRectF(left, top, width, boss_h)
+        wplot = QRectF(left, boss.bottom() + gap, width, max(60.0, available - gap - boss_h))
+
+        faint = QColor(text)
+        faint.setAlpha(60)
+        for rect in (boss, wplot):
+            painter.fillRect(rect, base)
+            painter.setPen(QPen(faint, 1.0))
+            painter.drawRect(rect)
+
+        z_lo, z_hi = min(result.defocuses), max(result.defocuses)
 
         def px(z: float) -> float:
-            return plot.left() + (z - z_lo) / (z_hi - z_lo or 1.0) * plot.width()
+            return boss.left() + (z - z_lo) / (z_hi - z_lo or 1.0) * boss.width()
+
+        self._paint_bossung(painter, result, boss, px, text, tick_font, faint)
+        self._paint_window(painter, result, wplot, px, text, tick_font, faint)
+        self._paint_axis(painter, wplot, px, z_lo, z_hi, text, tick_font)
+
+    def _paint_bossung(self, painter: QPainter, result: Scan, rect: QRectF, px, text: QColor, tick_font: QFont,
+                       faint: QColor) -> None:
+        cds = [p.cd_nm for p in result.points if p.cd_nm is not None]
+        lo = min(cds + [result.spec.low])
+        hi = max(cds + [result.spec.high])
+        pad = 0.08 * max(hi - lo, 1.0)
+        lo, hi = lo - pad, hi + pad
 
         def py(cd: float) -> float:
-            return plot.bottom() - (cd - lo) / (hi - lo or 1.0) * plot.height()
+            return rect.bottom() - (cd - lo) / (hi - lo or 1.0) * rect.height()
 
-        # spec band first, so the curves read against it
-        painter.fillRect(QRectF(plot.left(), py(result.spec.high), plot.width(),
-                                max(1.0, py(result.spec.low) - py(result.spec.high))),
-                         QColor(120, 190, 120, 46))
+        ticks = _nice_ticks(lo, hi, 3)
+        painter.setPen(QPen(faint, 1.0))
+        for value in ticks:
+            y = py(value)
+            painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
 
-        text = palette.color(QPalette.ColorRole.WindowText)
-        grid = QColor(text)
-        grid.setAlpha(40)
-        painter.setPen(QPen(grid, 1))
-        for frac in (0.0, 0.5, 1.0):
-            y = plot.bottom() - frac * plot.height()
-            painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
-        painter.setPen(Qt.PenStyle.SolidLine)
+        # the spec band: every curve inside it is a printable CD
+        painter.fillRect(QRectF(rect.left(), py(result.spec.high), rect.width(),
+                                max(1.0, py(result.spec.low) - py(result.spec.high))), IN_SPEC)
+        painter.setPen(QPen(QColor(IN_SPEC_EDGE.red(), IN_SPEC_EDGE.green(), IN_SPEC_EDGE.blue(), 120), 1.0,
+                            Qt.PenStyle.DashLine))
+        for cd in (result.spec.low, result.spec.high):
+            painter.drawLine(QPointF(rect.left(), py(cd)), QPointF(rect.right(), py(cd)))
 
-        font = QFont(self.font())
-        font.setPointSizeF(max(7.0, font.pointSizeF() - 1.0))
-        painter.setFont(font)
+        painter.setFont(tick_font)
+        painter.setPen(text)
+        for value in ticks:
+            painter.drawText(QRectF(rect.left() - 42.0, py(value) - 7.0, 38.0, 14.0),
+                             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{value:g}")
+        painter.drawText(QRectF(rect.left(), rect.top() - 17.0, rect.width(), 13.0), Qt.AlignmentFlag.AlignLeft,
+                         tr("win.bossung"))
 
-        # curves: one per dose, broken where nothing printed
+        labels: list[list] = []
         for index, (dose, row) in enumerate(result.bossung().items()):
+            if not row:
+                continue
             color = QColor(CURVE_COLORS[index % len(CURVE_COLORS)])
-            painter.setPen(QPen(color, 1.6))
-            segment = [QPointF(px(z), py(cd)) for z, cd in row]
-            if len(segment) > 1:
-                painter.drawPolyline(segment)
-            elif segment:
-                painter.drawEllipse(segment[0], 1.8, 1.8)
+            painter.setPen(QPen(color, 2.0))
+            points = [QPointF(px(z), py(cd)) for z, cd in row]
+            if len(points) > 1:
+                painter.drawPolyline(QPolygonF(points))
+            painter.setBrush(color)
+            for point in points:
+                painter.drawEllipse(point, 1.6, 1.6)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            labels.append([py(row[-1][1]), dose, color])
+
+        _spread(labels, rect.top() + 6.0, rect.bottom())
+        painter.setFont(tick_font)
+        for y, dose, color in labels:
             painter.setPen(QPen(color, 1.0))
-            painter.drawText(QRectF(plot.right() + 4, plot.top() + index * 12 - 2, 68, 14),
+            painter.drawText(QRectF(rect.right() + 4.0, y - 7.0, 48.0, 14.0),
                              Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{dose:g}")
 
-        painter.setPen(QPen(text, 1.0))
-        painter.drawText(QRectF(plot.left() - 50, plot.top() - 12, plot.width(), 14),
-                         Qt.AlignmentFlag.AlignLeft, tr("win.axis_y"))
-        painter.drawText(QRectF(plot.left(), plot.bottom() + 6, plot.width(), 16),
-                         Qt.AlignmentFlag.AlignCenter, tr("win.axis_x"))
-        for z in (z_lo, 0.0 if z_lo < 0 < z_hi else None, z_hi):
-            if z is None:
-                continue
-            painter.drawText(QRectF(px(z) - 24, plot.bottom() + 2, 48, 12),
-                             Qt.AlignmentFlag.AlignCenter, f"{z:+g}")
-        painter.drawText(QRectF(plot.left() - 50, py(hi) - 6, 46, 12),
-                         Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{hi:.0f}")
-        painter.drawText(QRectF(plot.left() - 50, py(lo) - 6, 46, 12),
-                         Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{lo:.0f}")
-        painter.drawText(QRectF(plot.right() + 4, plot.top() - 12, 68, 12),
-                         Qt.AlignmentFlag.AlignLeft, tr("win.dose"))
+    def _paint_window(self, painter: QPainter, result: Scan, rect: QRectF, px, text: QColor, tick_font: QFont,
+                      faint: QColor) -> None:
+        d_lo, d_hi = min(result.doses), max(result.doses)
+        pad = 0.08 * max(d_hi - d_lo, 0.02)
+        lo, hi = d_lo - pad, d_hi + pad
+
+        def py(dose: float) -> float:
+            return rect.bottom() - (dose - lo) / (hi - lo or 1.0) * rect.height()
+
+        ticks = _nice_ticks(lo, hi, 3)
+        painter.setPen(QPen(faint, 1.0))
+        for value in ticks:
+            y = py(value)
+            painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
+
+        rows: list[tuple[float, float, float]] = []          # (defocus, dose_lo, dose_hi)
+        for row in result.window().rows:
+            low, high = row.dose_lo, row.dose_hi
+            if low is not None and high is not None:
+                rows.append((row.defocus_nm, low, high))
+        if rows:
+            band = [QPointF(px(z), py(high)) for z, _low, high in rows]
+            band += [QPointF(px(z), py(low)) for z, low, _high in reversed(rows)]
+            painter.setBrush(IN_SPEC)
+            painter.setPen(QPen(IN_SPEC_EDGE, 1.4))
+            painter.drawPolygon(QPolygonF(band))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        # nominal dose: the line every curve in the upper plot was anchored on
+        painter.setPen(QPen(QColor(text.red(), text.green(), text.blue(), 110), 1.0, Qt.PenStyle.DashLine))
+        painter.drawLine(QPointF(rect.left(), py(1.0)), QPointF(rect.right(), py(1.0)))
+
+        painter.setFont(tick_font)
+        painter.setPen(text)
+        for value in ticks:
+            painter.drawText(QRectF(rect.left() - 42.0, py(value) - 7.0, 38.0, 14.0),
+                             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{value:g}")
+        painter.drawText(QRectF(rect.left(), rect.top() - 17.0, rect.width(), 13.0), Qt.AlignmentFlag.AlignLeft,
+                         tr("win.window_plot"))
+
+        window = result.window()
+        if window.dof_nm is not None and window.el_pct is not None:
+            dof = f"{'≥' if window.focus_clipped else ''}{window.dof_nm:.0f} nm"
+            el = f"{'≥' if window.el_clipped else ''}{window.el_pct:.1f} %"
+            painter.drawText(QRectF(rect.left() + 8.0, rect.top() + 3.0, rect.width() - 16.0, 14.0),
+                             Qt.AlignmentFlag.AlignLeft, f"DOF {dof}  ·  EL {el}")
+
+    def _paint_axis(self, painter: QPainter, rect: QRectF, px, z_lo: float, z_hi: float, text: QColor,
+                    tick_font: QFont) -> None:
+        painter.setFont(tick_font)
+        painter.setPen(text)
+        for value in _nice_ticks(z_lo, z_hi, 3):
+            label = f"{value:g}"
+            advance = painter.fontMetrics().horizontalAdvance(label)
+            left = min(max(px(value) - advance / 2.0, rect.left() - 8.0), rect.right() - advance)
+            painter.drawText(QRectF(left, rect.bottom() + 3.0, advance + 4.0, 12.0), Qt.AlignmentFlag.AlignCenter,
+                             label)
+        painter.drawText(QRectF(rect.left(), rect.bottom() + 17.0, rect.width(), 14.0), Qt.AlignmentFlag.AlignCenter,
+                         tr("win.axis_x"))
 
 
 class WindowPanel(QWidget):
-    """Controls, the Bossung picture and the window numbers."""
+    """Controls, the two plots and the window numbers."""
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -157,7 +284,6 @@ class WindowPanel(QWidget):
         self.btn_scan = QPushButton(self)
         self.btn_scan.clicked.connect(self.run_scan)
         self.lbl_status = QLabel(self)
-
         self.lbl_dose_steps = QLabel(self)
 
         grid = QGridLayout()
@@ -172,6 +298,7 @@ class WindowPanel(QWidget):
         self.view = BossungView(self)
         self.txt = QTextBrowser(self)
         self.txt.setLineWrapMode(QTextBrowser.LineWrapMode.NoWrap)
+        self.txt.setMaximumHeight(172)
         layout = QVBoxLayout(self)
         layout.addLayout(grid)
         layout.addWidget(self.btn_scan)
@@ -236,7 +363,7 @@ class WindowPanel(QWidget):
         rows = ((tr("win.m_drawn"), f"{drawn} nm"), (tr("win.m_printed"), f"{result.spec.cd_nominal:.1f} nm"),
                 (tr("win.m_spec"), f"± {result.spec.tol_nm:.1f} nm"), (tr("win.m_mef"), mef_text),
                 (tr("win.m_dof"), dof), (tr("win.m_el"), el), (tr("win.m_area"), area), (tr("win.m_focus"), best))
-        body = "".join(f"<tr><td style='padding-right:10px'>{k}</td><td><b>{v}</b></td></tr>" for k, v in rows)
+        body = "".join(f"<tr><td style='padding-right:12px'>{k}</td><td><b>{v}</b></td></tr>" for k, v in rows)
         return f"<table>{body}</table>"
 
     def retranslate(self) -> None:

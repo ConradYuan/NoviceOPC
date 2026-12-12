@@ -157,7 +157,7 @@ class MainWindow(QMainWindow):
         self.process_window = WindowPanel()
         self.glossary = GlossaryPanel()
         self.tabs = QTabWidget(self)
-        self.tabs.setMinimumWidth(380)
+        self.tabs.setMinimumWidth(440)      # the process-window charts need the width
         for panel in (self.guide, self.params, self.cases, self.layers, self.process_window, self.glossary):
             self.tabs.addTab(panel, "")
         self.guide.actionRequested.connect(self._do_step)
