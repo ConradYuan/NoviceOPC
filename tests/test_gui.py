@@ -339,9 +339,9 @@ def test_result_layers_switch_target_mask_and_contour(win):
     assert panel.result_layers() == (True, True, True)
 
 
-def test_chart_ticks_and_labels_stay_inside_the_plot():
-    """The chart draws numbers by hand, so the two helpers that place them are worth pinning down."""
-    from noviceopc.gui.panels.window import _nice_ticks, _spread
+def test_chart_ticks_and_legend_fit_the_plot():
+    """The chart places numbers by hand, so the helpers that do it are worth pinning down."""
+    from noviceopc.gui.panels.window import _legend_rows, _nice_ticks
 
     for lo, hi in ((-75.0, 75.0), (86.8, 106.0), (0.9, 1.1), (95.0, 105.0)):
         ticks = _nice_ticks(lo, hi, 3)
@@ -349,8 +349,9 @@ def test_chart_ticks_and_labels_stay_inside_the_plot():
         assert all(lo - 1e-9 <= tick <= hi + 1e-9 for tick in ticks)
         assert all(b > a for a, b in zip(ticks, ticks[1:], strict=False))
 
-    labels = [[100.0, "a"], [101.0, "b"], [101.5, "c"]]      # 1 px apart, all near the bottom
-    _spread(labels, top=10.0, bottom=140.0, gap=13.0)
-    ys = sorted(float(item[0]) for item in labels)
-    assert ys[0] >= 10.0 and ys[-1] <= 140.0
-    assert all(b - a >= 13.0 - 1e-9 for a, b in zip(ys, ys[1:], strict=False))
+    for height in (120.0, 260.0, 500.0):
+        for count in (3, 7, 9, 21):
+            step, shown = _legend_rows(height, count)
+            assert step >= 14.0                                     # readable rows
+            assert 1 <= shown <= count
+            assert shown * step <= height + 1e-9                     # and they stay inside the plot

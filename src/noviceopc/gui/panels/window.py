@@ -29,8 +29,13 @@ from ..i18n import tr
 from ..loader import Task, submit
 
 CURVE_COLORS = ("#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f")
-IN_SPEC = QColor(120, 190, 120, 120)
-IN_SPEC_EDGE = QColor(52, 140, 86)
+# Two shaded areas, two meanings, two colours: the CD spec band in the Bossung plot is a tolerance, the ribbon in the
+# window plot below is the dose range that actually stays inside it. Painting both green made them look like the same
+# thing, which is the complaint this colour split answers.
+SPEC_BAND = QColor(110, 155, 215, 50)
+SPEC_EDGE = QColor(110, 155, 215, 200)
+WINDOW_FILL = QColor(120, 190, 120, 110)
+WINDOW_EDGE = QColor(70, 150, 100)
 
 
 def _nice_ticks(lo: float, hi: float, count: int = 3) -> list[float]:
@@ -51,20 +56,10 @@ def _nice_ticks(lo: float, hi: float, count: int = 3) -> list[float]:
     return ticks
 
 
-def _spread(labels: list[list], top: float, bottom: float, gap: float = 13.0) -> None:
-    """Push stacked curve labels apart, in place, so no two of them overlap and none leaves the plot."""
-    if not labels:
-        return
-    labels.sort(key=lambda item: item[0])
-    for i in range(1, len(labels)):
-        labels[i][0] = max(labels[i][0], labels[i - 1][0] + gap)
-    overflow = labels[-1][0] - bottom
-    if overflow > 0.0:
-        for item in labels:
-            item[0] -= overflow
-    if labels[0][0] < top:
-        for item in labels:
-            item[0] += top - labels[0][0]
+def _legend_rows(height: float, count: int) -> tuple[float, int]:
+    """Row pitch and how many rows fit: never below a readable 14 px, and never more rows than the plot holds."""
+    step = max(14.0, min(18.0, height / max(count, 1)))
+    return step, min(count, max(1, int(height // step)))
 
 
 class BossungView(QWidget):
@@ -144,13 +139,23 @@ class BossungView(QWidget):
             y = py(value)
             painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
 
-        # the spec band: every curve inside it is a printable CD
-        painter.fillRect(QRectF(rect.left(), py(result.spec.high), rect.width(),
-                                max(1.0, py(result.spec.low) - py(result.spec.high))), IN_SPEC)
-        painter.setPen(QPen(QColor(IN_SPEC_EDGE.red(), IN_SPEC_EDGE.green(), IN_SPEC_EDGE.blue(), 120), 1.0,
-                            Qt.PenStyle.DashLine))
+        # the spec band: every curve inside it is a printable CD. Labelled in place, because a big green area with no
+        # caption is exactly the thing that reads as "what is this?".
+        band_top, band_bottom = py(result.spec.high), py(result.spec.low)
+        painter.fillRect(QRectF(rect.left(), band_top, rect.width(), max(1.0, band_bottom - band_top)), SPEC_BAND)
+        painter.setPen(QPen(SPEC_EDGE, 1.0, Qt.PenStyle.DashLine))
         for cd in (result.spec.low, result.spec.high):
             painter.drawLine(QPointF(rect.left(), py(cd)), QPointF(rect.right(), py(cd)))
+        caption = tr("win.spec_band").format(low=result.spec.low, high=result.spec.high)
+        painter.setFont(tick_font)
+        text_width = min(painter.fontMetrics().horizontalAdvance(caption) + 8.0, rect.width() - 12.0)
+        backing = QRectF(rect.left() + 6.0, band_top + 1.0, text_width, 15.0)
+        base = QColor(self.palette().color(QPalette.ColorRole.Base))
+        base.setAlpha(225)                               # keep the caption readable where a curve runs behind it
+        painter.fillRect(backing, base)
+        painter.setPen(SPEC_EDGE)
+        painter.drawText(backing.adjusted(4.0, 0.0, -2.0, 0.0),
+                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, caption)
 
         painter.setFont(tick_font)
         painter.setPen(text)
@@ -160,8 +165,7 @@ class BossungView(QWidget):
         painter.drawText(QRectF(rect.left(), rect.top() - 17.0, rect.width(), 13.0), Qt.AlignmentFlag.AlignLeft,
                          tr("win.bossung"))
 
-        labels: list[list] = []
-        for index, (dose, row) in enumerate(result.bossung().items()):
+        for index, (_dose, row) in enumerate(result.bossung().items()):
             if not row:
                 continue
             color = QColor(CURVE_COLORS[index % len(CURVE_COLORS)])
@@ -171,16 +175,30 @@ class BossungView(QWidget):
                 painter.drawPolyline(QPolygonF(points))
             painter.setBrush(color)
             for point in points:
-                painter.drawEllipse(point, 1.6, 1.6)
+                painter.drawEllipse(point, 1.8, 1.8)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            labels.append([py(row[-1][1]), dose, color])
 
-        _spread(labels, rect.top() + 6.0, rect.bottom())
+        self._paint_legend(painter, result, rect, text, tick_font)
+
+    def _paint_legend(self, painter: QPainter, result: Scan, rect: QRectF, text: QColor, tick_font: QFont) -> None:
+        """One legend column, in dose order. Labelling each curve where it ends scrambles the order and collides."""
         painter.setFont(tick_font)
-        for y, dose, color in labels:
-            painter.setPen(QPen(color, 1.0))
-            painter.drawText(QRectF(rect.right() + 4.0, y - 7.0, 48.0, 14.0),
-                             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{dose:g}")
+        painter.setPen(text)
+        painter.drawText(QRectF(rect.right() + 6.0, rect.top() - 17.0, 50.0, 13.0), Qt.AlignmentFlag.AlignLeft,
+                         tr("win.legend"))
+        step, shown = _legend_rows(rect.height() - 8.0, len(result.doses))
+        for index, dose in enumerate(result.doses[:shown]):
+            color = QColor(CURVE_COLORS[index % len(CURVE_COLORS)])
+            y = rect.top() + 6.0 + index * step
+            painter.setPen(QPen(color, 2.0))
+            painter.drawLine(QPointF(rect.right() + 6.0, y + 7.0), QPointF(rect.right() + 16.0, y + 7.0))
+            painter.setPen(color)
+            painter.drawText(QRectF(rect.right() + 19.0, y, 36.0, 14.0),
+                             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{dose:.2f}")
+        if shown < len(result.doses):
+            painter.setPen(text)
+            painter.drawText(QRectF(rect.right() + 6.0, rect.top() + 6.0 + shown * step, 50.0, 14.0),
+                             Qt.AlignmentFlag.AlignLeft, f"+{len(result.doses) - shown}")
 
     def _paint_window(self, painter: QPainter, result: Scan, rect: QRectF, px, text: QColor, tick_font: QFont,
                       faint: QColor) -> None:
@@ -205,8 +223,8 @@ class BossungView(QWidget):
         if rows:
             band = [QPointF(px(z), py(high)) for z, _low, high in rows]
             band += [QPointF(px(z), py(low)) for z, low, _high in reversed(rows)]
-            painter.setBrush(IN_SPEC)
-            painter.setPen(QPen(IN_SPEC_EDGE, 1.4))
+            painter.setBrush(WINDOW_FILL)
+            painter.setPen(QPen(WINDOW_EDGE, 1.4))
             painter.drawPolygon(QPolygonF(band))
             painter.setBrush(Qt.BrushStyle.NoBrush)
 
