@@ -312,3 +312,28 @@ def test_process_window_tab_scans_and_draws(win):
     report = panel.txt.toPlainText()
     assert "MEEF" in report and "DOF" in report.upper() or "焦深" in report
     assert panel.view.grab().width() > 0                       # the curves painted without a crash
+
+
+def test_result_layers_switch_target_mask_and_contour(win):
+    """The three products of one simulation are separate display layers; the mask owns the drag handles."""
+    panel, canvas = win.layers, win.canvas
+    assert (canvas.show_target, canvas.show_mask, canvas.show_contour) == (True, True, True)
+    assert canvas._drawn_frags().any()
+
+    panel.chk_contour.setChecked(False)
+    assert not canvas.show_contour and canvas.show_mask      # switches are independent
+
+    panel.chk_mask.setChecked(False)
+    assert not canvas.show_mask
+    assert not canvas._drawn_frags().any()                   # no handles on a hidden mask: nothing to grab
+
+    panel.chk_target.setChecked(False)
+    assert not canvas.show_target
+
+    panel.chk_mask.setChecked(True)
+    assert canvas._drawn_frags().any()
+    assert canvas.grab().width() > 0                         # painting survives every combination
+
+    panel.chk_target.setChecked(True)
+    panel.chk_contour.setChecked(True)
+    assert panel.result_layers() == (True, True, True)

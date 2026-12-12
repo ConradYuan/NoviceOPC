@@ -66,6 +66,11 @@ class PreviewCanvas(QWidget):
         self.visible: set[Layer] = set()
         self.view = ViewTransform(1.0, (0.0, 0.0), (0.0, 0.0))
         self.selected: int | None = None
+        # The three products of one simulation, each drawn as its own layer when its switch is on. Hiding the mask
+        # also stops picking: the handles live on mask edges, so there is nothing to grab.
+        self.show_target = True
+        self.show_mask = True
+        self.show_contour = True
         self.mode = "edit"                      # 'edit' | 'draw'
         self.busy_text: str | None = None       # shown over the picture while a new case is being prepared
         self._image: QImage | None = None
@@ -99,6 +104,14 @@ class PreviewCanvas(QWidget):
         """Tell the canvas about the whole layout and which of its layers to draw."""
         self.layers = layers
         self.visible = set(visible)
+        self.update()
+
+    def set_result_layers(self, target: bool, mask: bool, contour: bool) -> None:
+        """Show or hide the derived layers: the target, the corrected mask, and the contour the mask prints."""
+        self.show_target, self.show_mask, self.show_contour = target, mask, contour
+        if not mask and self.selected is not None:
+            self.selected = None
+            self.selectionChanged.emit(None)
         self.update()
 
     def set_visible(self, visible: set[Layer]) -> None:
@@ -158,7 +171,7 @@ class PreviewCanvas(QWidget):
     def _drawn_frags(self) -> np.ndarray:
         """Boolean mask over the fragments: True where the fragment's layer is being drawn."""
         eng = self.require_engine()
-        if not self.visible:
+        if not self.visible or not self.show_mask:
             return np.zeros(len(eng.fl.frags), bool)
         return np.array([key in self.visible for key in fragment_layers(eng.fl)], bool)
 
@@ -179,8 +192,9 @@ class PreviewCanvas(QWidget):
 
         p.setPen(QPen(QColor(120, 130, 150), 1.0, Qt.PenStyle.DotLine))
         p.drawRect(target)
-        p.setPen(QPen(QColor(0, 215, 255), 1.8))
-        p.drawPath(self._path(self.contours))
+        if self.show_contour:
+            p.setPen(QPen(QColor(0, 215, 255), 1.8))
+            p.drawPath(self._path(self.contours))
 
         # Layers that are drawn but not simulated: reference outlines only, nothing is printed for them.
         simulated = {q.key for q in eng.target}
@@ -190,12 +204,13 @@ class PreviewCanvas(QWidget):
             p.setPen(QPen(QColor(110, 120, 140), 1.0))
             p.drawPath(self._path(reference))
 
-        p.setPen(QPen(QColor(210, 215, 225), 1.0, Qt.PenStyle.DashLine))
-        p.drawPath(self._path(self._drawn(eng.fl.polys)))
-        p.setPen(QPen(QColor(255, 176, 40), 1.4))
-        p.drawPath(self._path(self._drawn(frame.mask)))
-
-        self._paint_handles(p, eng, frame)
+        if self.show_target:
+            p.setPen(QPen(QColor(210, 215, 225), 1.0, Qt.PenStyle.DashLine))
+            p.drawPath(self._path(self._drawn(eng.fl.polys)))
+        if self.show_mask:
+            p.setPen(QPen(QColor(255, 176, 40), 1.4))
+            p.drawPath(self._path(self._drawn(frame.mask)))
+            self._paint_handles(p, eng, frame)
         if self._draw_start is not None and self._draw_now is not None:
             a, b = self.view.to_screen(self._draw_start), self.view.to_screen(self._draw_now)
             p.setPen(QPen(QColor(255, 255, 255), 1.2, Qt.PenStyle.DashLine))

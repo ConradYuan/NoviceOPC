@@ -168,6 +168,7 @@ class MainWindow(QMainWindow):
         self.cases.loadRequested.connect(self.load_case)
         self.layers.visibilityChanged.connect(self._on_visibility)
         self.layers.simulationChanged.connect(self._on_simulation)
+        self.layers.resultLayersChanged.connect(self.canvas.set_result_layers)
         dock = QDockWidget(self)
         dock.setWidget(self.tabs)
         dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable
