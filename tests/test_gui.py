@@ -355,3 +355,21 @@ def test_chart_ticks_and_legend_fit_the_plot():
             assert step >= 14.0                                     # readable rows
             assert 1 <= shown <= count
             assert shown * step <= height + 1e-9                     # and they stay inside the plot
+
+
+def test_window_chart_draws_a_gap_as_a_gap(win):
+    """Two good defocuses with a dead one between them: the chart must not paint one ribbon across the hole."""
+    from noviceopc.preview import Point, Probe, Scan, Spec
+
+    spec = Spec(100.0, 5.0)                                   # 95..105 nm
+    doses = (0.98, 1.0, 1.02)
+    good = [(d, 100.0 - 50.0 * (d - 1.0)) for d in doses]     # in spec at both outer defocuses
+    points = tuple(Point(d, -50.0, cd) for d, cd in good) + tuple(Point(d, 0.0, 90.0) for d in doses) \
+        + tuple(Point(d, 50.0, cd) for d, cd in good)
+    result = Scan(Probe(0.0, 0.0), doses, (-50.0, 0.0, 50.0), points, 90.0, spec, "clear_field")
+
+    blocks = result.window().blocks
+    assert len(blocks) == 2 and all(len(block) == 1 for block in blocks)
+
+    win.process_window.view.set_scan(result)
+    assert win.process_window.view.grab().width() > 0        # both blocks painted, nothing thrown

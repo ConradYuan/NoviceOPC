@@ -99,8 +99,9 @@ def _summary(layout, scan_result: Scan, mef_value: float | None, delta: float | 
     if window.dof_nm is None:
         lines.append("window    nothing stayed inside the spec on this grid")
     else:
+        blocks = f" in {len(window.blocks)} blocks" if len(window.blocks) > 1 else ""
         lines.append(f"window    DOF {dof}, EL {el}, area {window.area_pct_nm:.0f} %·nm, "
-                     f"best focus {window.best_focus_nm:+g} nm, {seconds:.1f} s")
+                     f"best focus {window.best_focus_nm:+g} nm{blocks}, {seconds:.1f} s")
     return lines
 
 
@@ -153,6 +154,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "focus_clipped": window.focus_clipped,
                 "rows": [{"defocus_nm": r.defocus_nm, "dose_lo": r.dose_lo, "dose_hi": r.dose_hi,
                           "clipped": r.clipped} for r in window.rows],
+                "blocks": [{"defocus_nm": [r.defocus_nm for r in block],
+                            "dof_nm": (block[-1].defocus_nm - block[0].defocus_nm) if len(block) > 1 else 0.0,
+                            "el_pct": 100.0 * max(r.width for r in block)} for block in window.blocks],
             },
             "seconds": seconds,
         }

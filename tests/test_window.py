@@ -99,6 +99,7 @@ def test_rows_that_share_no_dose_do_not_share_a_window():
 
     assert window.rows[0].dose_lo is not None and window.rows[1].dose_lo is not None   # both rows in spec
     assert window.dof_nm == 0.0                               # ... but at disjoint doses, so no shared window
+    assert len(window.blocks) == 2                            # and the picture may not bridge the gap either
 
 
 def test_clipped_means_the_scanned_range_ended_not_that_a_point_did():
@@ -134,6 +135,7 @@ def test_lookups_tolerate_a_dose_computed_in_floating_point():
 
     assert result.cd(0.9 + 0.06, 0.0) == pytest.approx(100.0)      # 0.9 + 0.06 is not exactly 0.96
     assert result.bossung()[0.96 + 1e-12] is not None
+    assert (0.96 + 1e-12) in result.bossung()                      # __contains__ has to agree with __getitem__
 
 
 def test_mef_refuses_a_bias_that_bridges_the_neighbours():

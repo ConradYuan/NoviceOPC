@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...kernel.geometry import Polygon
-from ...preview import TIERS, Scan, mef, scan
+from ...preview import TIERS, FocusRow, Scan, mef, scan
 from ...process import Recipe
 from ..i18n import tr
 from ..loader import Task, submit
@@ -54,6 +54,16 @@ def _nice_ticks(lo: float, hi: float, count: int = 3) -> list[float]:
         ticks.append(round(value, 10))
         value += step
     return ticks
+
+
+def _band_points(block: Sequence[FocusRow]) -> list[tuple[float, float, float]]:
+    """(defocus, dose_lo, dose_hi) for the rows of one block, with the optional doses narrowed away."""
+    out: list[tuple[float, float, float]] = []
+    for row in block:
+        low, high = row.dose_lo, row.dose_hi
+        if low is not None and high is not None:
+            out.append((row.defocus_nm, low, high))
+    return out
 
 
 def _legend_rows(height: float, count: int) -> tuple[float, int]:
@@ -215,12 +225,16 @@ class BossungView(QWidget):
             y = py(value)
             painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
 
-        rows: list[tuple[float, float, float]] = []          # (defocus, dose_lo, dose_hi)
-        for row in result.window().rows:
-            low, high = row.dose_lo, row.dose_hi
-            if low is not None and high is not None:
-                rows.append((row.defocus_nm, low, high))
-        if rows:
+        # One polygon per contiguous block: defocus where no single dose is in spec has to stay blank, or the picture
+        # claims a window that the DOF number says does not exist.
+        window = result.window()
+        for block in window.blocks:
+            rows = _band_points(block)
+            if len(rows) == 1:
+                z, low, high = rows[0]
+                painter.setPen(QPen(WINDOW_EDGE, 3.0))
+                painter.drawLine(QPointF(px(z), py(high)), QPointF(px(z), py(low)))
+                continue
             band = [QPointF(px(z), py(high)) for z, _low, high in rows]
             band += [QPointF(px(z), py(low)) for z, low, _high in reversed(rows)]
             painter.setBrush(WINDOW_FILL)
@@ -240,12 +254,14 @@ class BossungView(QWidget):
         painter.drawText(QRectF(rect.left(), rect.top() - 17.0, rect.width(), 13.0), Qt.AlignmentFlag.AlignLeft,
                          tr("win.window_plot"))
 
-        window = result.window()
         if window.dof_nm is not None and window.el_pct is not None:
             dof = f"{'≥' if window.focus_clipped else ''}{window.dof_nm:.0f} nm"
             el = f"{'≥' if window.el_clipped else ''}{window.el_pct:.1f} %"
+            text_line = f"DOF {dof}  ·  EL {el}"
+            if len(window.blocks) > 1:
+                text_line += "  ·  " + tr("win.blocks").format(n=len(window.blocks))
             painter.drawText(QRectF(rect.left() + 8.0, rect.top() + 3.0, rect.width() - 16.0, 14.0),
-                             Qt.AlignmentFlag.AlignLeft, f"DOF {dof}  ·  EL {el}")
+                             Qt.AlignmentFlag.AlignLeft, text_line)
 
     def _paint_axis(self, painter: QPainter, rect: QRectF, px, z_lo: float, z_hi: float, text: QColor,
                     tick_font: QFont) -> None:

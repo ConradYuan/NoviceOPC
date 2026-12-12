@@ -109,13 +109,6 @@ class LayersPanel(QWidget):
         """Whether the target, the mask and the printed contour are drawn."""
         return self.chk_target.isChecked(), self.chk_mask.isChecked(), self.chk_contour.isChecked()
 
-    def set_result_layers(self, target: bool, mask: bool, contour: bool) -> None:
-        """Set the three switches without emitting, so the window can restore a state it already applied."""
-        for chk, on in ((self.chk_target, target), (self.chk_mask, mask), (self.chk_contour, contour)):
-            chk.blockSignals(True)
-            chk.setChecked(on)
-            chk.blockSignals(False)
-
     def _emit_results(self) -> None:
         self.resultLayersChanged.emit(*self.result_layers())
 

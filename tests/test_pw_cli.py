@@ -23,6 +23,7 @@ def test_pw_prints_a_bossung_table_and_a_report(tmp_path, capsys):
     assert len(data["points"]) == 9
     assert data["window"]["dof_nm"] is not None
     assert {row["defocus_nm"] for row in data["window"]["rows"]} == {-25.0, 0.0, 25.0}
+    assert data["window"]["blocks"] and data["window"]["blocks"][0]["dof_nm"] >= 0.0
 
 
 def test_pw_reports_a_probe_that_misses_the_feature(capsys):

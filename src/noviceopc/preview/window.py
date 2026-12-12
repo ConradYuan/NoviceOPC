@@ -81,6 +81,9 @@ class Window:
     best_focus_nm: float | None
     el_clipped: bool = False       # the dose interval ran past the scanned range, so EL is a lower bound
     focus_clipped: bool = False    # the defocus block touched the scanned range, so DOF is a lower bound
+    blocks: tuple[tuple[FocusRow, ...], ...] = ()
+    """Every contiguous run of rows that only need one dose to cover it. A gap between blocks is defocus where no
+    single dose keeps the CD in spec, so the depth of focus is the *chosen* block, never the span across a gap."""
 
 
 def near(a: float, b: float) -> bool:
@@ -102,6 +105,9 @@ class Bossung(dict):
             return self[dose]
         except KeyError:
             return default
+
+    def __contains__(self, dose: object) -> bool:
+        return isinstance(dose, (int, float)) and any(near(float(dose), key) for key in self.keys())
 
 
 @dataclass(frozen=True)
@@ -131,18 +137,18 @@ class Scan:
         return out
 
     def window(self) -> Window:
-        """The in-spec region, row by row, plus its depth of focus, exposure latitude and area."""
+        """The in-spec region as contiguous blocks, plus the DOF, EL and area of the best block."""
         rows = [_row_at(self, z) for z in self.defocuses]
-        filled = [r for r in rows if r.dose_lo is not None and r.dose_hi is not None]
-        if not filled:
+        blocks = _blocks(rows)
+        if not blocks:
             return Window(tuple(rows), None, None, None, None)
-        best = max(filled, key=lambda r: r.width)
-        block = _contiguous(rows, best)
+        block = max(blocks, key=lambda rows_in_block: max(r.width for r in rows_in_block))
+        best = max(block, key=lambda r: r.width)
         dof = (block[-1].defocus_nm - block[0].defocus_nm) if len(block) > 1 else 0.0
         edges = (min(r.defocus_nm for r in rows), max(r.defocus_nm for r in rows))
         focus_clipped = block[0].defocus_nm <= edges[0] or block[-1].defocus_nm >= edges[1]
         return Window(tuple(rows), float(dof), 100.0 * best.width, _trapezoid(block), best.defocus_nm,
-                      best.clipped, focus_clipped)
+                      best.clipped, focus_clipped, tuple(tuple(b) for b in blocks))
 
 
 # ------------------------------------------------------------------------------------ measuring one CD
@@ -348,19 +354,29 @@ def _dose_at(cd_target: float, a: tuple[float, float], b: tuple[float, float]) -
     return da + (cd_target - cda) / (cdb - cda) * (db - da)
 
 
-def _contiguous(rows: Sequence[FocusRow], best: FocusRow) -> list[FocusRow]:
-    """The rows next to `best` (itself included) whose dose interval still overlaps its neighbour's.
+def _blocks(rows: Sequence[FocusRow]) -> list[list[FocusRow]]:
+    """Split the rows into contiguous runs that a single dose can cover.
 
     Sharing a window needs one dose that works at both defocuses, so two adjacent rows with disjoint intervals do not
-    belong to the same window even when each has an interval of its own."""
+    belong to the same window even when each has an interval of its own -- and a row with no interval at all ends the
+    run. Everything that draws or reports the window has to use these blocks, or the picture starts claiming a window
+    across defocus that the DOF number says does not exist."""
     ordered = sorted(rows, key=lambda r: r.defocus_nm)
-    i = ordered.index(best)
-    lo = hi = i
-    while lo > 0 and _overlaps(ordered[lo - 1], ordered[lo]):
-        lo -= 1
-    while hi < len(ordered) - 1 and _overlaps(ordered[hi], ordered[hi + 1]):
-        hi += 1
-    return ordered[lo:hi + 1]
+    out: list[list[FocusRow]] = []
+    current: list[FocusRow] = []
+    for row in ordered:
+        if row.dose_lo is None or row.dose_hi is None:
+            if current:
+                out.append(current)
+                current = []
+            continue
+        if current and not _overlaps(current[-1], row):
+            out.append(current)
+            current = []
+        current.append(row)
+    if current:
+        out.append(current)
+    return out
 
 
 def _overlaps(a: FocusRow, b: FocusRow) -> bool:
