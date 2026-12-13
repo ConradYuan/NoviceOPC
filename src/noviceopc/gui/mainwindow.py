@@ -31,11 +31,23 @@ from ..kernel.geometry import Polygon, bbox_of, rectangle
 from ..kernel.optics import Grid
 from ..kernel.resist import ConstantThreshold
 from ..preview import TIERS, PreviewEngine, Quality, layout_extent
-from ..process import CASES, Case, Node, Optics, Recipe, case_by_key, node_by_key, node_matching
+from ..process import (
+    CASES,
+    Case,
+    Node,
+    Optics,
+    Recipe,
+    assist_key,
+    case_by_key,
+    node_by_key,
+    node_matching,
+    place_assists,
+)
 from ..process.layout_io import read_polygons, write_polygons
 from .canvas import MAX_BIAS, PreviewCanvas
 from .history import History, Snapshot
 from .i18n import LANGUAGES, language, set_language, tr
+from .loader import Task, submit
 from .panels import BOTTOM, PANELS, PanelSpec
 from .panels.cases import CasesPanel
 from .panels.glossary import GlossaryPanel
@@ -72,6 +84,8 @@ class MainWindow(QMainWindow):
         self.assists: set[Layer] = set()        # SRAFs: part of the mask, never a target
         self.history = History()
         self._ghost_index: int | None = None
+        self._sraf_task: Task | None = None        # placing assist bars runs on the worker thread
+        self._sraf_key: Layer | None = None
         self.canvas = PreviewCanvas(self)
         self.setCentralWidget(self.canvas)
         self.session = Session(self)
@@ -293,8 +307,8 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ cases, nodes and the worker
     @property
     def busy(self) -> bool:
-        """True while an engine is being prepared on the worker thread."""
-        return self.session.busy
+        """True while the worker thread is preparing an engine or placing assist bars."""
+        return self.session.busy or self._sraf_task is not None
 
     @property
     def warming(self) -> bool:
@@ -405,6 +419,61 @@ class MainWindow(QMainWindow):
         self.canvas.set_layers(self.polygons, self.visible)
         self.layers.set_layers(self.polygons, self.visible, self.simulated, self.assists)
 
+    def place_assists(self, width: float, distance: float, max_bars: int) -> None:
+        """Place rule-based assist bars beside the target, off the GUI thread.
+
+        The placement is cheap; the printability check behind it images the mask twice, which is why it runs on the
+        worker like any other slow step."""
+        target = self._target()
+        if not target:
+            self.statusBar().showMessage(tr("msg.sraf_no_target"), 5000)
+            return
+        if self.busy:
+            return
+        self._sraf_key = assist_key(target, occupied=list(self.polygons), existing=sorted(self.assists))
+        key = self._sraf_key
+        model = self._recipe().process_model()
+        self._set_busy(tr("status.placing_sraf"))
+        self._sraf_task = submit(lambda: place_assists(target, model, width=width, distance=distance,
+                                                       max_bars=max_bars, layer=key), self._on_assists_placed)
+
+    def _on_assists_placed(self, bars: object, error: Exception | None) -> None:
+        self._sraf_task = None
+        self._set_busy(None)
+        key = self._sraf_key
+        if error is not None:
+            QMessageBox.warning(self, tr("layer.sraf"), tr("msg.sraf_failed").format(error=error))
+            return
+        placed = list(bars) if isinstance(bars, list) else []
+        if not placed or key is None:
+            self.statusBar().showMessage(tr("msg.sraf_none"), 6000)
+            return
+        self.polygons[key] = placed                 # placing again re-places: the old bars on that layer are replaced
+        self.visible.add(key)
+        self.simulated.discard(key)
+        self.assists.add(key)
+        self._apply_assists()
+        self.statusBar().showMessage(tr("msg.sraf_placed").format(n=len(placed), layer=f"{key[0]}:{key[1]}"), 6000)
+
+    def _apply_assists(self) -> bool:
+        """Re-image with new assist bars, leaving the target, the fragment shifts and the history alone.
+
+        Returns False when the field would exceed the grid budget; the caller then puts the sets back."""
+        eng = self._eng()
+        grid = eng.pm.grid_for(self._target() + self._assists())
+        if grid.nx * grid.ny > MAX_GRID_PIXELS:
+            QMessageBox.warning(self, tr("tab.layers"),
+                                tr("msg.too_large").format(nx=grid.nx, ny=grid.ny, limit=MAX_GRID_PIXELS))
+            return False
+        before = (eng.grid.nx, eng.grid.ny)
+        eng.set_assists(self._assists())
+        if (eng.grid.nx, eng.grid.ny) != before:
+            self.canvas.fit()                       # the field grew (or shrank): keep the picture framed
+        self._sync_layers()
+        self._sync_window()
+        self.canvas.render_now()
+        return True
+
     def _rebuild_target(self, title: str = "tab.layers") -> bool:
         """Re-fragment and re-render the engine from the simulated layers. False when the grid would be too large."""
         eng, target, assists = self._eng(), self._target(), self._assists()
@@ -438,6 +507,12 @@ class MainWindow(QMainWindow):
             return
         previous = (self.simulated, self.assists)
         self.simulated, self.assists = target, assists
+        if target == previous[0]:
+            # Only the assist side changed: the target keeps its fragments, so the corrections stay where they are.
+            if not self._apply_assists():
+                self.simulated, self.assists = previous
+                self._sync_layers()
+            return
         if not self._rebuild_target():
             self.simulated, self.assists = previous
             self._sync_layers()

@@ -39,3 +39,26 @@ def test_pw_quiet_writes_nothing(tmp_path, capsys):
     assert capsys.readouterr().out == ""
     data = json.loads(report.read_text(encoding="utf-8"))
     assert data["mef"]["value"] is None                            # --no-mef skips the two extra renders
+
+
+def test_pw_scans_with_assist_layers_in_the_mask(tmp_path):
+    """`pw` asks how the process holds the main feature; an assist layer changes the print, so it has to be scanned."""
+    from noviceopc.kernel.geometry import rectangle
+    from noviceopc.process.layout_io import layers_of, read_polygons, write_polygons
+
+    path = tmp_path / "layout.gds"
+    write_polygons(path, [rectangle(-45.0, -300.0, 45.0, 300.0, layer=1, datatype=0),
+                          rectangle(-185.0, -250.0, -145.0, 250.0, layer=5, datatype=2)])
+    assert set(layers_of(read_polygons(path))) == {(1, 0), (5, 2)}
+
+    bare, withbars = tmp_path / "bare.json", tmp_path / "withbars.json"
+    for report, extra in ((bare, []), (withbars, ["--assist-layer", "5:2"])):
+        assert main(["pw", str(path), "--node", "node_90", "--layer", "1:0", "--dose", "1.0", "--defocus", "0",
+                     "--no-mef", "--report", str(report), *extra]) == 0
+
+    a = json.loads(bare.read_text(encoding="utf-8"))
+    b = json.loads(withbars.read_text(encoding="utf-8"))
+    assert b["input"]["assists"] == 1 and b["input"]["assist_layers"] == ["layer 5:2"]
+    assert a["input"]["assists"] == 0
+    assert b["cd"]["nominal_nm"] != a["cd"]["nominal_nm"]     # the bar is in the mask that prints
+    assert b["cd"]["drawn_nm"] == a["cd"]["drawn_nm"] == 90.0  # but it is not the target

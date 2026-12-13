@@ -97,6 +97,18 @@ ZH: dict[str, str] = {
     "layer.contour": "印制轮廓",
     "layer.results_hint": "目标 → 加碎片位移、再叠上辅助图形，得到掩模 → 掩模印出轮廓。开关只影响显示，不改结果；"
                           "关掉掩模后碎片也选不中。",
+    "layer.sraf": "辅助图形（SRAF）",
+    "layer.sraf_width": "条宽",
+    "layer.sraf_distance": "距边",
+    "layer.sraf_bars": "每边根数",
+    "layer.sraf_place": "放置辅助条",
+    "layer.sraf_hint": "按规则在自由空间足够的边旁放平行条，落在「目标层的 datatype + 1」，并自动勾成辅助层。"
+                       "条只进掩模，不碎片化、不量 EPE。",
+    "status.placing_sraf": "正在放置辅助图形…",
+    "msg.sraf_placed": "已放置 {n} 根辅助条到 {layer}",
+    "msg.sraf_none": "没有哪条边前方的自由空间够放辅助条；布局没有改动。",
+    "msg.sraf_no_target": "先有一层目标图形，才知道往哪里放辅助条。",
+    "msg.sraf_failed": "放置辅助图形失败：{error}",
     "msg.no_layer": "至少要保留一层参与模拟。",
     "msg.no_target": "至少要保留一层作为目标图形：辅助层只进掩模，不能单独仿真。",
     "guide.prev": "上一步",
@@ -288,6 +300,19 @@ EN: dict[str, str] = {
     "layer.results_hint": "Target, plus the fragment shifts and the assist bars, gives the mask; the mask prints the "
                           "contour. The switches only change the view, never the result; with the mask off the "
                           "fragments cannot be picked.",
+    "layer.sraf": "Assist features (SRAF)",
+    "layer.sraf_width": "Bar width",
+    "layer.sraf_distance": "Edge gap",
+    "layer.sraf_bars": "Bars per edge",
+    "layer.sraf_place": "Place assist bars",
+    "layer.sraf_hint": "Places parallel bars next to every edge with enough free space, on the target layer's "
+                       "datatype + 1, then ticks that layer as Assist. The bars are in the mask only: no fragments, "
+                       "no EPE.",
+    "status.placing_sraf": "Placing assist features…",
+    "msg.sraf_placed": "Placed {n} assist bar(s) on {layer}",
+    "msg.sraf_none": "No edge has enough free space in front of it for an assist bar; the layout is unchanged.",
+    "msg.sraf_no_target": "A target layer has to exist first: that is what the bars go beside.",
+    "msg.sraf_failed": "Placing assist features failed: {error}",
     "msg.no_layer": "At least one layer has to stay in the simulation.",
     "msg.no_target": "At least one layer has to stay a target: an assist layer is only in the mask and cannot be "
                      "simulated on its own.",

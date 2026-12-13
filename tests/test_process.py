@@ -87,3 +87,25 @@ def test_language_switch():
     i18n.set_language("zh")
     with pytest.raises(ValueError):
         i18n.set_language("fr")
+
+
+# ------------------------------------------------------------------------------------------------ placing assists
+def test_place_assists_returns_bars_on_the_layer_it_is_given():
+    """The window asks for bars on a key that is not the target's, and gets exactly that."""
+    case = process.case_by_key("isolated_line")
+    target = case.target()
+    key = process.assist_key(target, occupied=[(1, 0), (1, 1)])
+    assert key == (1, 2)
+
+    bars = process.place_assists(target, case.recipe.process_model(), width=36.0, max_bars=2, layer=key)
+    assert bars, "an isolated line has free space beside it: bars are expected"
+    assert {bar.key for bar in bars} == {key}
+    assert all(min(bar.bbox[2] - bar.bbox[0], bar.bbox[3] - bar.bbox[1]) <= 36.0 for bar in bars)
+
+
+def test_assist_key_reuses_an_assist_layer_already_beside_the_target():
+    case = process.case_by_key("isolated_line")
+    assert process.assist_key(case.target(), existing=[(1, 1)]) == (1, 1)
+    assert process.assist_key(case.target(), occupied=[(1, 0)], existing=[]) == (1, 1)
+    assert process.assist_key(case.target(), occupied=[(1, 0), (1, 1)], existing=[]) == (1, 2)
+

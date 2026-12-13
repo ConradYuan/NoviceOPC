@@ -22,6 +22,7 @@ from ..process.layout_io import write_polygons
 from .common import (
     Layout,
     Usage,
+    add_assist,
     add_inputs,
     add_process,
     derive_output,
@@ -47,6 +48,7 @@ def _parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter)
     add_inputs(ap)
     add_process(ap)
+    add_assist(ap)
     ap.add_argument("--target", metavar="PATH",
                     help="measure the placement error against this layout instead of against the printed mask; "
                          "pass the drawing a corrected mask is supposed to reproduce")
@@ -73,8 +75,9 @@ def _epe_stats(epe: np.ndarray) -> dict[str, float | int]:
 def _print_summary(layout: Layout, quality: str, contours, frame, epe, out_path: Path, seconds: float) -> None:
     recipe, optics = layout.recipe, layout.recipe.optics
     where = f"{', '.join(layout.labels)}, " if layout.labels else ""
+    outside = f", {len(layout.assists)} assist" if layout.assists else ""
     stats = _epe_stats(epe)
-    print(f"input     {layout.source}  ({where}{len(layout.target)} polygon(s))")
+    print(f"input     {layout.source}  ({where}{len(layout.target)} polygon(s){outside})")
     print(f"process   {optics.wavelength:g} nm, NA {optics.na:g}"
           f"{f', n {optics.n_image:g}' if optics.n_image != 1.0 else ''}, {source_text(optics.source)}"
           f"{f', node {layout.node_key}' if layout.node_key else ''}")
@@ -114,7 +117,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(exc, file=sys.stderr)
         return 2
 
-    engine = engine_for(layout.target, layout.recipe, TIERS[args.quality])
+    engine = engine_for(layout.target, layout.recipe, TIERS[args.quality], assists=layout.assists)
     started = time.perf_counter()
     try:
         frame = engine.render()
@@ -147,7 +150,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         recipe, model = layout.recipe, layout.recipe.process_model()
         report = {
             "input": {"source": layout.source, "case": layout.case, "layers": layout.labels,
-                      "polygons": len(layout.target)},
+                      "polygons": len(layout.target),
+                      "assist_layers": [f"layer {k[0]}:{k[1]}" for k in layout.assist_keys],
+                      "assists": len(layout.assists)},
             "process": {
                 "node": layout.node_key,
                 "wavelength_nm": recipe.optics.wavelength,

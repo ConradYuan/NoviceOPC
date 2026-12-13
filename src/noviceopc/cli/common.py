@@ -6,7 +6,7 @@ the wrong geometry in one place: a file with several layers needs ``--layer``, a
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..kernel.geometry import Polygon
@@ -30,6 +30,8 @@ class Layout:
     case: str | None
     node_key: str | None
     keys: tuple[Layer, ...] = ()       # (layer, datatype) that were selected; empty for a case
+    assists: list[Polygon] = field(default_factory=list)     # SRAFs read from --assist-layer
+    assist_keys: tuple[Layer, ...] = ()
 
 
 def parse_layer(text: str) -> Layer:
@@ -67,6 +69,13 @@ def add_inputs(ap: argparse.ArgumentParser) -> None:
                     help="use a bundled teaching case instead of a file; " + ", ".join(c.key for c in CASES))
 
 
+def add_assist(ap: argparse.ArgumentParser) -> None:
+    """The layers that hold assist features (SRAFs): part of the mask, never part of the target."""
+    ap.add_argument("--assist-layer", metavar="L[:D]", type=parse_layer, action="append",
+                    help="layer (and datatype) holding assist features, drawn into the same mask but never treated "
+                         "as target geometry; repeatable")
+
+
 def add_process(ap: argparse.ArgumentParser) -> None:
     """How the layout is printed: the scanner, the layers, the mask tone."""
     ap.add_argument("--node", metavar="KEY",
@@ -96,6 +105,8 @@ def load(args: argparse.Namespace) -> Layout:
             raise Usage(str(exc.args[0])) from exc
 
     if args.case:
+        if getattr(args, "assist_layer", None):
+            raise Usage("--assist-layer picks layers of a layout file; a teaching case has only one")
         try:
             case = case_by_key(args.case)
         except KeyError as exc:
@@ -112,11 +123,41 @@ def load(args: argparse.Namespace) -> Layout:
     path = Path(args.input)
     if node is None:
         raise Usage(f"--node KEY is required for {path}; have {', '.join(n.key for n in NODES)}")
-    selected, chosen = read_selected(path, args.layer)
+    selected, assists, chosen, assist_keys = read_layout(path, args.layer, getattr(args, "assist_layer", None))
     recipe = Recipe(node.optics, node.pixel, node.margin, args.tone or "clear_field", node.anchor_cd,
                     args.anchor_shape or "line")
     return Layout(selected, recipe, [f"layer {k[0]}:{k[1]}" for k in chosen], str(path), None, node.key,
-                  tuple(chosen))
+                  tuple(chosen), assists, tuple(assist_keys))
+
+
+def read_layout(path: str | Path, wanted: list[Layer] | None = None,
+                assists: list[Layer] | None = None) -> tuple[list[Polygon], list[Polygon], list[Layer], list[Layer]]:
+    """Read a layout and split it into target and assist geometry.
+
+    The assist layers are taken out first; what is left is the candidate target. Choosing among *those* still follows
+    the rule the rest of the tool follows: one layer is taken, several need ``--layer``. A layer cannot be both."""
+    p = Path(path)
+    try:
+        polys = read_polygons(p, merge=False)
+    except Exception as exc:                                       # noqa: BLE001 - a bad file is not a crash
+        raise Usage(f"{p}: {exc}") from exc
+    if not polys:
+        raise Usage(f"{p}: no polygons")
+    grouped = layers_of(polys)
+    assist_keys = list(assists or ())
+    missing = [k for k in assist_keys if k not in grouped]
+    if missing:
+        have = ", ".join(f"{k[0]}:{k[1]}" for k in sorted(grouped))
+        raise Usage(f"{p}: no layer {', '.join(f'{k[0]}:{k[1]}' for k in missing)}; have {have}")
+    both = sorted(set(wanted or ()) & set(assist_keys))
+    if both:
+        raise Usage(f"{p}: layer {both[0][0]}:{both[0][1]} cannot be both --layer and --assist-layer")
+    remaining = [k for k in sorted(grouped) if k not in assist_keys]
+    if not remaining:
+        raise Usage(f"{p}: --assist-layer took every layer; nothing is left to print")
+    chosen = _layers_to_use(p, [q for k in remaining for q in grouped[k]], wanted, "--layer")
+    assists_polys = [q for k in assist_keys for q in grouped[k]]
+    return [q for k in chosen for q in grouped[k]], assists_polys, chosen, assist_keys
 
 
 def read_selected(path: str | Path, wanted: list[Layer] | None = None,

@@ -577,3 +577,42 @@ def test_opening_a_layout_drops_earlier_assist_layers(win, tmp_path, monkeypatch
     _open(win, monkeypatch, _write_gds(tmp_path / "other.gds", [(4, 0, 2)]))
 
     assert win.assists == set() and not win.canvas.engine.assists
+
+
+def test_assist_bars_can_be_placed_from_the_window(win):
+    """The bars are placed on their own layer, ticked as assist, and the corrections already made are untouched."""
+    canvas, panel = win.canvas, win.layers
+    win.select_worst()
+    win.auto_step()
+    win.auto_step()
+    before_deltas = np.array(canvas.engine.deltas)
+    before_frags = len(canvas.engine.fl.frags)
+    before_target = len(canvas.engine.target)
+    before_history = len(win.history)
+
+    panel.btn_sraf.click()
+    _settle(win)
+
+    assert win.assists, "the button placed nothing"
+    key = win.assists.pop()
+    win.assists.add(key)
+    assert key[0] == 1 and key[1] == 1                      # target layer's datatype + 1
+    assert win.polygons[key] and key not in win.simulated
+    assert len(win.canvas.engine.assists) == len(win.polygons[key])
+    assert len(canvas.engine.target) == before_target and len(canvas.engine.fl.frags) == before_frags
+    assert np.allclose(canvas.engine.deltas, before_deltas)  # a mask change that keeps the target changes no shift
+    assert len(win.history) == before_history                # ... and does not start a new experiment
+    assert len(canvas.frame.mask) == before_target + len(win.polygons[key])
+    assert f"{key[0]}:{key[1]}" in win.statusBar().currentMessage()
+    assert canvas.grab().width() > 0
+
+
+def test_placing_assists_twice_replaces_them_instead_of_stacking_layers(win):
+    panel = win.layers
+    panel.btn_sraf.click()
+    _settle(win)
+    first = set(win.assists)
+    panel.btn_sraf.click()
+    _settle(win)
+    assert win.assists == first                              # same layer, same count: re-placed, not duplicated
+    assert sorted(win.polygons) == [(1, 0)] + sorted(first)

@@ -88,3 +88,56 @@ def test_simulate_target_layer_resolves_a_multi_layer_target(tmp_path, capsys):
     assert "--target-layer" in capsys.readouterr().err
 
     assert main([*args, "--target-layer", "1", "-q"]) == 0
+
+
+def _two_layer(path):
+    """One 90 nm line on 1:0 and one 40 nm bar 100 nm away on 5:2 (a hand-made SRAF layout)."""
+    write_polygons(path, [rectangle(-45.0, -300.0, 45.0, 300.0, layer=1, datatype=0),
+                          rectangle(-185.0, -250.0, -145.0, 250.0, layer=5, datatype=2)])
+    return path
+
+
+def test_assist_layers_are_in_the_mask_and_not_the_target(tmp_path):
+    path = _two_layer(tmp_path / "layout.gds")
+    bare, withbars = tmp_path / "bare.gds", tmp_path / "withbars.gds"
+    report = tmp_path / "report.json"
+
+    assert main(["simulate", str(path), "--node", "node_90", "--layer", "1:0", "--quality", "draft",
+                 "--out-print", str(bare)]) == 0
+    assert main(["simulate", str(path), "--node", "node_90", "--layer", "1:0", "--assist-layer", "5:2",
+                 "--quality", "draft", "--out-print", str(withbars), "--report", str(report)]) == 0
+
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["input"]["polygons"] == 1                     # the bar is not target geometry
+    assert data["input"]["assists"] == 1
+    assert data["input"]["assist_layers"] == ["layer 5:2"]
+
+    def summed_width(p):
+        """Total x-extent of the printed contours: one number to compare two prints by."""
+        return sum(q.bbox[2] - q.bbox[0] for q in read_polygons(p))
+
+    # The assist bar changes what prints -- by how much is optics, so the test pins that it is not a rounding blip.
+    assert abs(summed_width(withbars) - summed_width(bare)) > 1.0
+
+
+def test_a_layer_cannot_be_target_and_assist_at_once(tmp_path, capsys):
+    path = _two_layer(tmp_path / "layout.gds")
+    code = main(["simulate", str(path), "--node", "node_90", "--layer", "5:2", "--assist-layer", "5:2"])
+    assert code == 2
+    assert "cannot be both" in capsys.readouterr().err
+
+
+def test_assist_layers_choose_the_target_when_only_one_is_left(tmp_path):
+    """`--assist-layer` is not a guess: it removes the bars first, and one remaining layer is then unambiguous."""
+    path = _two_layer(tmp_path / "layout.gds")
+    out, report = tmp_path / "print.gds", tmp_path / "report.json"
+    assert main(["simulate", str(path), "--node", "node_90", "--assist-layer", "5:2", "--quality", "draft",
+                 "--out-print", str(out), "--report", str(report)]) == 0
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["input"]["layers"] == ["layer 1:0"] and data["input"]["assists"] == 1
+
+
+def test_a_teaching_case_has_no_assist_layers(tmp_path, capsys):
+    code = main(["simulate", "--case", "isolated_line", "--assist-layer", "5:2"])
+    assert code == 2
+    assert "teaching case" in capsys.readouterr().err

@@ -128,9 +128,11 @@ noviceopc opc --case dense_lines --report report.json                # 教学案
 noviceopc simulate layout.gds --node node_45 --out-print printed.gds # 按画出来的样子印（不做 OPC）
 noviceopc simulate --case line_end --quality draft --report report.json
 noviceopc simulate fixed.gds --node node_45 --target drawn.gds       # 检查修正后的掩模离目标有多远
+noviceopc simulate fixed.gds --node node_45 --assist-layer 5:2 --target drawn.gds   # 辅助条进掩模、不算目标
 
 noviceopc pw --case dense_lines                                      # 工艺窗口（Bossung + DOF/EL + MEEF）
 noviceopc pw layout.gds --node node_45 --layer 1:0 --probe 0,-300 --defocus=-60,0,60
+noviceopc pw fixed.gds --node node_45 --layer 1:0 --assist-layer 5:2   # 扫描时把辅助条一起成像
 ```
 
 `opc` 和 `simulate` 是会把结果写到磁盘的两个子命令。`opc` 写修正后的掩模，`simulate` 写**印制轮廓**——后者不做任何
@@ -149,8 +151,16 @@ noviceopc pw layout.gds --node node_45 --layer 1:0 --probe 0,-300 --defocus=-60,
 `--sraf-distance`、宽 `--sraf-width`），再让主阶段在「掩模 + 条」上修正；放好后还会和主掩模一起成像，印出来的条
 会被逐轮收窄、低于 24 nm 的丢掉。**条默认落在目标自己那一层**，写完就和主图形分不开，所以要么用 `--sraf-layer L:D`
 把它们挪到独立层，要么接受「反正是同一张掩模」。`--report` 的 `opc.sraf` 会写出实际用的全部参数（包括没改的默认值）
-和**每一根条的 bbox / 宽 / 长 / 层**，够拿来复盘 MRC。GUI 里对应的是图层面板的「目标 / 辅助」两列：辅助层只进掩模，
-不碎片化、不量 EPE，工艺窗口扫描时也在掩模里。
+和**每一根条的 bbox / 宽 / 长 / 层**，够拿来复盘 MRC。
+
+**读回辅助层**：`simulate` 和 `pw` 都接受 `--assist-layer L[:D]`（可重复）。辅助层会先从版图里挑出去，剩下的才是候选
+目标——所以「一个文件两层，一层主图形一层条」时给 `--assist-layer` 就够了；剩两层以上仍然要 `--layer`，不猜。同一个
+层不能既是 `--layer` 又是 `--assist-layer`，会被直接拒。辅助层进掩模、参与成像，但**不算目标**：`simulate` 的 EPE 和
+`pw` 的 drawn CD 都不含它们。
+
+**GUI**：图层面板的「目标 / 辅助」两列（辅助层只进掩模，不碎片化、不量 EPE，工艺窗口扫描时也在掩模里）；底部还有
+「辅助图形（SRAF）」一组，可以就地按规则放条——条落在「目标层的 datatype + 1」并自动勾成辅助层，**已有的碎片位移和
+实验记录不受影响**（放条只换掩模，不动目标）。
 
 轮廓写进 GDS 时按 GDSII 惯例处理：超过 199 个顶点的边界会被自动拆成几块，所以文件里的多边形数可能多于报告里的
 轮廓数——几何是一样的，`simulate` 也会在 stderr 提示一句。

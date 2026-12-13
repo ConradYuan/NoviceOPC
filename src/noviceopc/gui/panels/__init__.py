@@ -64,6 +64,7 @@ def _wire_layers(window: Any, panel: LayersPanel) -> None:
     panel.visibilityChanged.connect(window.on_visibility)
     panel.simulationChanged.connect(window.on_simulation)
     panel.resultLayersChanged.connect(window.canvas.set_result_layers)
+    panel.placeAssistsRequested.connect(window.place_assists)
 
 
 def _wire_window(window: Any, panel: WindowPanel) -> None:

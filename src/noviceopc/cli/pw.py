@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ..preview import DEFAULT_DEFOCUS, DEFAULT_DOSES, TIERS, Probe, Scan, mef, scan
-from .common import Usage, add_inputs, add_process, jsonable, load, source_text
+from .common import Usage, add_assist, add_inputs, add_process, jsonable, load, source_text
 
 
 def _floats(text: str) -> tuple[float, ...]:
@@ -45,6 +45,7 @@ def _parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter)
     add_inputs(ap)
     add_process(ap)
+    add_assist(ap)
     ap.add_argument("--probe", metavar="X,Y", type=_point,
                     help="where to measure the CD, inside the feature that should print (default: layout centre)")
     ap.add_argument("--tol", metavar="PCT", type=float, default=10.0,
@@ -81,11 +82,12 @@ def _summary(layout, scan_result: Scan, mef_value: float | None, delta: float | 
     optics = layout.recipe.optics
     window = scan_result.window()
     where = f"{', '.join(layout.labels)}, " if layout.labels else ""
+    outside = f", {len(layout.assists)} assist" if layout.assists else ""
     drawn = "—" if scan_result.drawn_cd_nm is None else f"{scan_result.drawn_cd_nm:.2f} nm"
     el = "—" if window.el_pct is None else f"{'≥' if window.el_clipped else ''}{window.el_pct:.1f} %"
     dof = "—" if window.dof_nm is None else f"{'≥' if window.focus_clipped else ''}{window.dof_nm:.0f} nm"
     lines = [
-        f"input     {layout.source}  ({where}{len(layout.target)} polygon(s))",
+        f"input     {layout.source}  ({where}{len(layout.target)} polygon(s){outside})",
         f"process   {optics.wavelength:g} nm, NA {optics.na:g}, {source_text(optics.source)}"
         f"{f', node {layout.node_key}' if layout.node_key else ''}",
         f"probe     ({scan_result.probe.x:g}, {scan_result.probe.y:g}) nm   drawn CD {drawn}   "
@@ -117,6 +119,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     started = time.perf_counter()
     try:
         result = scan(layout.recipe, layout.target, doses=args.dose, defocuses=args.defocus, probe=args.probe,
+                  assists=layout.assists,
                       quality=TIERS[args.quality], tol_pct=args.tol)
     except ValueError as exc:
         print(exc, file=sys.stderr)
@@ -125,13 +128,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     delta = 0.05 * result.drawn_cd_nm if result.drawn_cd_nm else None
     mef_value = None if args.no_mef else mef(layout.recipe, layout.target, probe=result.probe,
+                                            assists=layout.assists,
                                              quality=TIERS[args.quality], delta_nm=delta)
 
     window = result.window()
     if args.report:
         report = {
             "input": {"source": layout.source, "case": layout.case, "layers": layout.labels,
-                      "polygons": len(layout.target)},
+                      "polygons": len(layout.target),
+                      "assist_layers": [f"layer {k[0]}:{k[1]}" for k in layout.assist_keys],
+                      "assists": len(layout.assists)},
             "process": {
                 "node": layout.node_key,
                 "wavelength_nm": layout.recipe.optics.wavelength,

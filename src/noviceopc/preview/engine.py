@@ -101,6 +101,13 @@ class PreviewEngine:
         self._t = None
         self._mask = None
 
+    def set_assists(self, assists: Sequence[Polygon]) -> None:
+        """Replace the assist bars. The target -- and every fragment shift the user has already made -- is untouched,
+        so the history and the drag handles survive a change that only touches the mask around them."""
+        self.assists = list(assists)
+        self.grid = self.pm.grid_for(self._masked())
+        self.invalidate()
+
     def set_imager(self, imager: Imager) -> None:
         self.pm.imager = imager
         imager.energy = self._quality.energy

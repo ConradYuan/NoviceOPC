@@ -119,14 +119,19 @@ EL 带「≥」是因为默认剂量网格（±12%）还不够宽，真实窗口
 - **GUI**：图层面板从「显示 / 模拟」两列变成「显示 / 目标 / 辅助」三列，目标与辅助**互斥**，且不允许零目标层（辅助
   单独仿真没有意义）。`PreviewEngine.assists` 只进掩模与网格包围盒，不碎片化、不量 EPE；`scan`/`mef` 把条一起成像，
   所以工艺窗口与画布说的是同一件事。画布左下角提示掩模里含几根辅助图形。
+- **GUI 就地放条**：图层页签底部「辅助图形（SRAF）」一组（条宽 / 距边 / 每边根数 + 按钮），走 `process/place_assists`
+  在后台线程放条，落在「目标层的 datatype + 1」并自动勾成辅助层。放条只换掩模：`PreviewEngine.set_assists` 不动 target，
+  所以**碎片位移与实验记录都保留**（之前勾辅助层会重新碎片化、把修正清空，这次一并修掉）。
+- **读回辅助层**：`simulate` / `pw` 加 `--assist-layer L[:D]`（可重复）。`cli/common.py::read_layout` 先把辅助层挑出去，
+  剩下的才当候选目标（剩一层就不必再给 `--layer`）；同一层既当目标又当辅助直接报错。
 - **实测**：dense_lines 加 6 根条（`--sraf-layer 5:2`），EPE rms 5.21 → 1.47 nm，输出文件分层 (1,0)+(5,2)。
 
 **验收**：`pytest -q` 120 passed（+9）；`test_sraf_bars_can_be_moved_to_their_own_layer_and_are_reported_one_by_one`、
 `test_assists_join_the_mask_but_not_the_fragments`、`test_assist_bars_are_in_the_mask_but_are_not_the_target`、
 `test_a_second_layer_can_be_an_assist_instead_of_a_target` 各守一层语义。
 
-**还没做的**：GUI 里直接「放 SRAF」（现在只能读别人放好的层）、条的最小间距按 MRC 规则反查（`clearance` 是常数）、
-`pw`/`simulate` 的 CLI 还不接受辅助层（只有 GUI 把 assist 一起送进扫描）。
+**还没做的**：条的最小间距按 MRC 规则反查（`clearance` 还是常数）、放条时按「印出来就收窄」的反馈调参（现在只用内核
+默认的 4 nm/轮、8 轮）、GUI 里手动增删单根条（只能整层重放）。
 
 ---
 
