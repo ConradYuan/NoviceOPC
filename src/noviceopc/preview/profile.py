@@ -48,6 +48,17 @@ def sample_field(image: np.ndarray, grid: Grid, points: np.ndarray) -> NDArray[n
     return np.asarray(ndimage.map_coordinates(image, [iy, ix], order=3, mode="nearest"), dtype=np.float64)
 
 
+def cut_width(reported_epe_nm: float, search_nm: float) -> float:
+    """Half-width of the cut that explains `reported_epe_nm`.
+
+    A cut narrower than the number it has to show would say "no edge here" for an edge the engine did find; a cut wider
+    than the engine's own search would show an edge the engine deliberately did not report. So: the engine's window,
+    cropped to what the number needs, and never narrower than the default."""
+    if abs(reported_epe_nm) >= search_nm - 1e-9:
+        return float(search_nm)                  # saturated at the search limit: show the window that was searched
+    return min(max(DEFAULT_HALF_WIDTH, abs(reported_epe_nm) + 20.0), float(search_nm))
+
+
 def edge_profile(field: np.ndarray, level: float, grid: Grid, midpoint, normal, delta_nm: float = 0.0,
                  half_width_nm: float = DEFAULT_HALF_WIDTH) -> Profile:
     """Sample `field` along the normal through `midpoint` and locate the threshold crossing nearest the drawn edge.

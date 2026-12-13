@@ -448,12 +448,32 @@ class MainWindow(QMainWindow):
         if not placed or key is None:
             self.statusBar().showMessage(tr("msg.sraf_none"), 6000)
             return
+        # Everything about this key as it is now, so a refusal from the grid budget can put the layout back exactly:
+        # the engine is not touched when `_apply_assists` fails, and neither may be the polygons or the layer sets.
+        before = (self.polygons.get(key), key in self.visible, key in self.simulated, key in self.assists)
         self.polygons[key] = placed                 # placing again re-places: the old bars on that layer are replaced
         self.visible.add(key)
         self.simulated.discard(key)
         self.assists.add(key)
-        self._apply_assists()
+        if not self._apply_assists():
+            self._restore_layer(key, before)
+            self.statusBar().showMessage(tr("msg.sraf_reverted"), 8000)
+            return
         self.statusBar().showMessage(tr("msg.sraf_placed").format(n=len(placed), layer=f"{key[0]}:{key[1]}"), 6000)
+
+    def _restore_layer(self, key: Layer, before: tuple[list[Polygon] | None, bool, bool, bool]) -> None:
+        """Put one layer back the way it was: its polygons, and whether it was drawn / a target / an assist."""
+        polys, visible, simulated, assist = before
+        if polys is None:
+            self.polygons.pop(key, None)
+        else:
+            self.polygons[key] = polys
+        for flag, keys in ((visible, self.visible), (simulated, self.simulated), (assist, self.assists)):
+            if flag:
+                keys.add(key)
+            else:
+                keys.discard(key)
+        self._sync_layers()
 
     def _apply_assists(self) -> bool:
         """Re-image with new assist bars, leaving the target, the fragment shifts and the history alone.
@@ -590,7 +610,9 @@ class MainWindow(QMainWindow):
             return
         self.canvas.render_now()
         snapshot = self._snapshot(label)
+        trimmed = self.history.trimmed
         if snapshot is not None and self.history.push(snapshot):
+            self._age_ghost(self.history.trimmed - trimmed)
             self._sync_history()
 
     def _reset_history(self, label: str) -> None:
@@ -624,6 +646,16 @@ class MainWindow(QMainWindow):
         """Outline the mask of an earlier step on the canvas, or stop comparing."""
         self._ghost_index = index if isinstance(index, int) else None
         self._sync_ghost()
+
+    def _age_ghost(self, dropped: int) -> None:
+        """Absolute step indices shift when the history drops its oldest entries; the comparison must not drift onto a
+        different step, and a comparison whose own step was dropped has to go."""
+        if self._ghost_index is None or dropped <= 0:
+            return
+        self._ghost_index -= dropped
+        if self._ghost_index < 0:
+            self._ghost_index = None
+            self.canvas.set_ghost(None)
 
     def _sync_ghost(self) -> None:
         eng = self.canvas.engine

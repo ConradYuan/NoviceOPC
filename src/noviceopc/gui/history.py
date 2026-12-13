@@ -28,6 +28,7 @@ class History:
         self._entries: list[Snapshot] = []
         self._index = -1
         self._limit = limit
+        self._trimmed = 0
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -44,6 +45,11 @@ class History:
     @property
     def current(self) -> Snapshot | None:
         return self._entries[self._index] if self._index >= 0 else None
+
+    @property
+    def trimmed(self) -> int:
+        """How many entries the limit has dropped from the front. Absolute step indices shift by this much."""
+        return self._trimmed
 
     @property
     def can_undo(self) -> bool:
@@ -64,6 +70,7 @@ class History:
         self._entries.append(snapshot)
         if len(self._entries) > self._limit:
             self._entries.pop(0)
+            self._trimmed += 1
         self._index = len(self._entries) - 1
         return True
 
@@ -71,10 +78,12 @@ class History:
         """Start over from `snapshot`: a new layout has no history of its own."""
         self._entries = [snapshot]
         self._index = 0
+        self._trimmed = 0
 
     def clear(self) -> None:
         self._entries = []
         self._index = -1
+        self._trimmed = 0
 
     def go_to(self, index: int) -> Snapshot | None:
         """Move the cursor to `index` and return the entry there, or None when it is out of range."""

@@ -185,3 +185,17 @@ def test_assists_join_the_mask_but_not_the_fragments():
     assert withbar.assists and withbar.grid.nx > plain.grid.nx
     withbar.set_target(target, [])
     assert not withbar.assists and withbar.grid.nx == plain.grid.nx
+
+
+# ------------------------------------------------------------------------------------------------ the cut width
+def test_the_cut_is_wide_enough_for_the_number_it_explains():
+    """A cut narrower than the EPE it must show reports "no edge" for an edge the engine found, so it follows the
+    engine's own search window: never narrower than that number, never wider than the window."""
+    from noviceopc.preview import cut_width
+
+    assert cut_width(10.0, 150.0) == 90.0          # an ordinary edge keeps the compact default
+    assert cut_width(60.0, 150.0) == 90.0
+    assert cut_width(100.0, 150.0) == 120.0        # widened to hold the crossing plus a margin
+    assert cut_width(149.0, 150.0) == 150.0
+    assert cut_width(150.0, 150.0) == 150.0        # saturated at the search limit: show the window that was searched
+    assert cut_width(-149.0, 150.0) == 150.0       # the sign does not change the width

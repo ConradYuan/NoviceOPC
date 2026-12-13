@@ -106,6 +106,7 @@ ZH: dict[str, str] = {
                        "条只进掩模，不碎片化、不量 EPE。",
     "status.placing_sraf": "正在放置辅助图形…",
     "msg.sraf_placed": "已放置 {n} 根辅助条到 {layer}",
+    "msg.sraf_reverted": "没有放上：仿真网格会超出上限，布局已还原。",
     "msg.sraf_none": "没有哪条边前方的自由空间够放辅助条；布局没有改动。",
     "msg.sraf_no_target": "先有一层目标图形，才知道往哪里放辅助条。",
     "msg.sraf_failed": "放置辅助图形失败：{error}",
@@ -184,6 +185,8 @@ ZH: dict[str, str] = {
     "insp.printed": "阴影 = 印出来的线条",
     "insp.axis": "沿法线的距离 (nm)，0 = 目标边，向外为正",
     "insp.why_none": "这条边附近没有阈值交点：图形在这里没有印出来，或者和邻居连成了一片。",
+    "insp.why_saturated": "引擎在 ±{search:.0f} nm 的搜索窗里也没找到阈值交点，这个 EPE 是饱和值："
+                          "图形在这里没印出来，或者和邻居连成了一片。",
     "insp.cause": "目标边处的强度 {i:.3f} {rel}阈值 {level:.3f}，轮廓因此偏向{side}。",
     "insp.above": "高于",
     "insp.below": "低于",
@@ -310,6 +313,7 @@ EN: dict[str, str] = {
                        "no EPE.",
     "status.placing_sraf": "Placing assist features…",
     "msg.sraf_placed": "Placed {n} assist bar(s) on {layer}",
+    "msg.sraf_reverted": "Not placed: the simulation grid would exceed its limit, so the layout was left as it was.",
     "msg.sraf_none": "No edge has enough free space in front of it for an assist bar; the layout is unchanged.",
     "msg.sraf_no_target": "A target layer has to exist first: that is what the bars go beside.",
     "msg.sraf_failed": "Placing assist features failed: {error}",
@@ -392,6 +396,8 @@ EN: dict[str, str] = {
     "insp.axis": "distance along the normal (nm), 0 = the drawn edge, outwards is positive",
     "insp.why_none": "No threshold crossing near this edge: the feature did not print here, or it merged with its "
                      "neighbour.",
+    "insp.why_saturated": "The engine found no crossing within its +-{search:.0f} nm search window either, so this EPE "
+                          "is a saturated value: nothing printed here, or the feature merged with its neighbour.",
     "insp.cause": "The intensity at the drawn edge is {i:.3f}, {rel} the threshold {level:.3f}, so the contour sits "
                   "to the {side}.",
     "insp.above": "above",

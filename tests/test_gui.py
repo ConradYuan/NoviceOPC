@@ -616,3 +616,48 @@ def test_placing_assists_twice_replaces_them_instead_of_stacking_layers(win):
     _settle(win)
     assert win.assists == first                              # same layer, same count: re-placed, not duplicated
     assert sorted(win.polygons) == [(1, 0)] + sorted(first)
+
+
+def test_a_placement_that_would_not_fit_is_rolled_back(win, monkeypatch):
+    """The engine refuses a field over the grid budget; the layout and the layer sets must go back with it."""
+    from noviceopc.gui import mainwindow as mw
+
+    monkeypatch.setattr(mw, "MAX_GRID_PIXELS", 1)               # nothing fits
+    monkeypatch.setattr(mw.QMessageBox, "warning", staticmethod(lambda *a, **k: None))
+    polygons_before = {k: list(v) for k, v in win.polygons.items()}
+    visible_before, simulated_before, assists_before = set(win.visible), set(win.simulated), set(win.assists)
+
+    win.layers.btn_sraf.click()
+    _settle(win)
+
+    assert win.polygons.keys() == polygons_before.keys()        # no half-placed layer was left behind
+    assert win.visible == visible_before and win.simulated == simulated_before
+    assert win.assists == assists_before == set()               # no layer claims to hold bars
+    assert not win.canvas.engine.assists                        # the engine was never touched
+    assert "已还原" in win.statusBar().currentMessage()          # and the status says it did not happen
+    assert "已放置" not in win.statusBar().currentMessage()
+    assert win.layers.assists() == set()                        # the panel shows the rolled-back truth
+
+
+def test_a_comparison_follows_its_step_when_the_history_drops_the_oldest(win):
+    from noviceopc.gui.history import History
+
+    win.history = History(limit=2)
+    win.reset_corrections()                                     # step 0
+    win.auto_step()                                             # step 1
+    win.set_ghost(1)
+    assert win._ghost_index == 1
+    ghost = win.history.entries[1].deltas
+
+    win.auto_step()                                             # step 2 drops step 0 from the front
+
+    assert win._ghost_index == 0
+    assert np.allclose(win.history.entries[0].deltas, ghost)    # still the step that was chosen, not a neighbour
+    assert win.canvas.ghost
+
+    win.set_ghost(0)
+    win.auto_step()                                             # drops the chosen step itself
+
+    assert win._ghost_index is None and not win.canvas.ghost    # the comparison goes, rather than drifting
+
+

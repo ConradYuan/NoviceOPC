@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...preview import PreviewEngine, Profile, edge_profile, fragment_layers
+from ...preview import PreviewEngine, Profile, cut_width, edge_profile, fragment_layers
 from ...preview.engine import Frame
 from ..colors import EPE_OK_NM, epe_color
 from ..i18n import tr
@@ -256,6 +256,7 @@ class InspectorPanel(QWidget):
         self.profile: Profile | None = None
         self._layers: list[tuple[int, int]] = []
         self._midpoint = np.zeros(2)
+        self._search = 150.0                 # the engine's EPE search window: the cut is never narrower, never wider
         self._html = ""
 
         self.lbl_title = QLabel(self)
@@ -317,8 +318,12 @@ class InspectorPanel(QWidget):
         if engine is not None and frame is not None and selected is not None and selected < len(engine.fl.frags):
             midpoints, normals = engine.fl.midpoints(), engine.fl.normals()
             self._midpoint = midpoints[selected]
+            self._search = float(engine.search)
+            # The cut has to be wide enough to contain the edge the engine reported, or the picture contradicts the
+            # number beside it ("no edge" next to an EPE of -140 nm).
+            width = cut_width(float(frame.epe[selected]), self._search)
             self.profile = edge_profile(frame.field, frame.level, frame.grid, self._midpoint, normals[selected],
-                                        float(engine.deltas[selected]))
+                                        float(engine.deltas[selected]), half_width_nm=width)
             self._layers = fragment_layers(engine.fl)
         tone = engine.pm.tone if engine is not None else "clear_field"
         self.view.set_profile(self.profile, tone)
@@ -365,6 +370,10 @@ class InspectorPanel(QWidget):
     def _explain(self, profile: Profile, epe: float, tone: str) -> str:
         """One sentence of cause and one of remedy, both read off the cut rather than looked up."""
         if profile.edge_nm is None:
+            if abs(epe) >= self._search - 1e-9:
+                # The engine saturates at +-search when nothing crosses: say that instead of "no edge", which would
+                # read as a fault in the picture.
+                return tr("insp.why_saturated").format(search=self._search)
             return tr("insp.why_none")
         over = profile.at_edge > profile.level
         outside = over if tone == "dark_field" else not over

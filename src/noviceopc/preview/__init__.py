@@ -6,7 +6,7 @@ from __future__ import annotations
 from .engine import Frame, PreviewEngine
 from .factory import engine_for, layout_extent
 from .mapping import ViewTransform, drag_delta, fragment_layers, fragment_segments, hit_test
-from .profile import Profile, edge_profile
+from .profile import Profile, cut_width, edge_profile
 from .quality import DRAFT, HIGH, STANDARD, TIERS, Quality
 from .raster import rasterize_block
 from .window import (
@@ -27,5 +27,5 @@ from .window import (
 
 __all__ = ["DEFAULT_DEFOCUS", "DEFAULT_DOSES", "DRAFT", "HIGH", "STANDARD", "TIERS", "FocusRow", "Frame", "Point",
            "PreviewEngine", "Probe", "Profile", "Quality", "Scan", "Spec", "ViewTransform", "Window", "cd_along",
-           "default_probe", "drag_delta", "drawn_cd", "edge_profile", "engine_for", "fragment_layers",
+           "cut_width", "default_probe", "drag_delta", "drawn_cd", "edge_profile", "engine_for", "fragment_layers",
            "fragment_segments", "hit_test", "layout_extent", "mef", "rasterize_block", "scan"]
