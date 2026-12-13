@@ -291,7 +291,7 @@ def test_export_view_is_a_no_op_when_the_dialog_is_cancelled(win, tmp_path, monk
 
 def test_process_window_tab_scans_and_draws(win):
     panel = win.process_window
-    assert win.tabs.count() == 6
+    assert win.tabs.count() == 7
     assert panel.recipe is not None and panel.target           # the window knows what is on screen
 
     panel.sp_span.setValue(25.0)
@@ -373,3 +373,131 @@ def test_window_chart_draws_a_gap_as_a_gap(win):
 
     win.process_window.view.set_scan(result)
     assert win.process_window.view.grab().width() > 0        # both blocks painted, nothing thrown
+
+
+# ---------------------------------------------------------------------------------------- the panel registry
+def test_the_window_builds_exactly_what_the_registry_lists(win):
+    from noviceopc.gui.panels import BOTTOM, PANELS
+
+    assert set(win.panels) == {spec.key for spec in PANELS}
+    assert win.tabs.count() == sum(1 for spec in PANELS if spec.area != BOTTOM)
+    assert win.inspector in win.docks["inspector"].findChildren(type(win.inspector))
+    assert win.docks["inspector"].widget() is win.inspector
+
+
+def test_a_new_panel_only_needs_a_registry_entry(app, monkeypatch):
+    """The point of the registry: a view that can retranslate itself appears as a tab without touching the window."""
+    from PySide6.QtWidgets import QLabel
+
+    from noviceopc.gui import mainwindow as mw
+    from noviceopc.gui.panels import PANELS, PanelSpec
+
+    class Extra(QLabel):
+        def retranslate(self) -> None:
+            self.setText("extra")
+
+    monkeypatch.setattr(mw, "PANELS", PANELS + (PanelSpec("extra", "tab.glossary", Extra),))
+    w = mw.MainWindow("isolated_line", "zh")
+    try:
+        _settle(w)
+        assert w.tabs.count() == 8
+        assert isinstance(w.panels["extra"], Extra)
+        assert w.panels["extra"].text() == "extra"
+    finally:
+        w.close()
+
+
+# ---------------------------------------------------------------------------------------- the inspector
+def test_the_inspector_explains_the_selected_fragment(win):
+    canvas, panel = win.canvas, win.inspector
+    win.select_worst()
+    i = canvas.selected
+    assert i is not None
+    assert panel.profile is not None
+    assert panel.profile.epe_nm == pytest.approx(float(canvas.frame.epe[i]), abs=1e-6)   # same number as the canvas
+    assert f"#{i}" in panel.lbl_title.text()
+    assert "EPE" in panel.lbl_numbers.text()
+    assert panel.lbl_why.text()                                     # cause and remedy, not an empty box
+    assert panel.view.grab().width() > 0                            # the cut painted without a crash
+    assert panel.histogram.grab().width() > 0
+
+
+def test_the_inspector_shows_the_whole_layout_when_nothing_is_selected(win):
+    canvas, panel = win.canvas, win.inspector
+    canvas.selected = None
+    canvas.selectionChanged.emit(None)
+    assert panel.profile is None
+    assert str(len(canvas.frame.epe)) in panel.lbl_numbers.text()   # the summary counts every fragment
+    assert panel.lbl_why.text()
+
+
+def test_a_term_button_opens_the_glossary_at_that_term(win):
+    from noviceopc.gui.content import term_index
+
+    win.inspector.term_buttons["epe"].click()
+    assert win.tabs.currentWidget() is win.glossary
+    assert win.glossary.currentRow() == term_index("epe")
+
+
+# ---------------------------------------------------------------------------------------- history and comparison
+def test_every_finished_correction_is_a_step_that_can_be_undone(win):
+    canvas, eng = win.canvas, win.canvas.engine
+    win.reset_corrections()
+    assert len(win.history) == 1                                    # the reset left the mask where it already was
+    win.auto_step()
+    win.auto_step()
+    assert len(win.history) == 3 and win.history.index == 2
+    assert win.history.entries[-1].epe_rms < win.history.entries[0].epe_rms
+
+    step1 = win.history.entries[1].deltas
+    win.undo()
+    canvas.render_now()
+    assert win.history.index == 1
+    assert np.allclose(eng.deltas, step1)
+    win.redo()
+    canvas.render_now()
+    assert win.history.index == 2
+    assert np.allclose(eng.deltas, win.history.entries[2].deltas)
+
+
+def test_comparing_a_step_outlines_its_mask_on_the_canvas(win):
+    eng = win.canvas.engine
+    win.reset_corrections()
+    win.auto_step()
+    assert not win.canvas.ghost
+
+    win.set_ghost(0)
+    assert win._ghost_index == 0
+    assert len(win.canvas.ghost) == len(eng.fl.build(win.history.entries[0].deltas.tolist()))
+    assert win.canvas.grab().width() > 0                            # the outline painted
+    assert "0" in win.history_panel.lbl_ghost.text()
+
+    win.set_ghost(None)
+    assert win._ghost_index is None and not win.canvas.ghost
+
+
+def test_a_new_layout_starts_a_new_history(win):
+    win.auto_step()
+    assert len(win.history) > 1
+    win.load_case("contact")
+    _settle(win)
+    assert len(win.history) == 1 and win.history.index == 0
+    assert not win.canvas.ghost and win._ghost_index is None
+
+
+# ---------------------------------------------------------------------------------------- plot <-> canvas
+def test_clicking_a_scanned_point_prints_the_canvas_at_that_defocus(win):
+    from noviceopc.preview import Point, Probe, Scan, Spec
+
+    view = win.process_window.view
+    doses = (0.98, 1.0, 1.02)
+    points = tuple(Point(d, z, 100.0 - 20.0 * (d - 1.0)) for z in (-50.0, 0.0, 50.0) for d in doses)
+    view.set_scan(Scan(Probe(0.0, 0.0), doses, (-50.0, 0.0, 50.0), points, 90.0, Spec(100.0, 5.0), "clear_field"))
+    view.grab()                                                     # painting is what records the hit points
+    assert view._hits
+
+    dose, defocus, screen = view._hits[-1]
+    view.mousePressEvent(QMouseEvent(QMouseEvent.Type.MouseButtonPress, screen, screen, Qt.LeftButton, Qt.LeftButton,
+                                     Qt.NoModifier))
+    assert win.params.sp_defocus.value() == pytest.approx(defocus)
+    assert win.canvas.engine.imager.defocus_nm == pytest.approx(defocus)

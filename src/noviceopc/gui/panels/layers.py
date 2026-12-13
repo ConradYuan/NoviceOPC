@@ -109,6 +109,10 @@ class LayersPanel(QWidget):
         """Whether the target, the mask and the printed contour are drawn."""
         return self.chk_target.isChecked(), self.chk_mask.isChecked(), self.chk_contour.isChecked()
 
+    def set_interactive(self, on: bool) -> None:
+        """Lock the whole tab while an engine is being prepared: every switch here rebuilds the simulation."""
+        self.setEnabled(on)
+
     def _emit_results(self) -> None:
         self.resultLayersChanged.emit(*self.result_layers())
 

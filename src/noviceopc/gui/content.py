@@ -107,3 +107,11 @@ GLOSSARY: list[tuple[Text, Text]] = [
      {"zh": "阈值与离焦的变化范围内，图形仍然印得对的范围。",
       "en": "The range of threshold and defocus over which the features still print correctly."}),
 ]
+
+# One stable key per GLOSSARY entry, in the same order, so a view can point at a term without depending on its text.
+TERM_KEYS = ("aerial", "na", "sigma", "threshold", "epe", "fragment", "hammerhead", "sraf", "ilt", "mrc", "window")
+
+
+def term_index(key: str) -> int | None:
+    """Row of a term in GLOSSARY, or None when the key is unknown."""
+    return TERM_KEYS.index(key) if key in TERM_KEYS else None

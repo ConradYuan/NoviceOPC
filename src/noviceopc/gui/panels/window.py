@@ -7,7 +7,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPalette, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QComboBox,
@@ -77,17 +77,71 @@ class BossungView(QWidget):
 
     Top: the Bossung curves -- printed CD against defocus, one curve per dose, with the CD spec band behind them.
     Bottom: the process window itself -- for every defocus, the range of relative dose that keeps the CD in spec.
-    The shaded ribbon is the thing the numbers describe, so "where is the window" stops being an act of imagination."""
+    The shaded ribbon is the thing the numbers describe, so "where is the window" stops being an act of imagination.
+
+    Hovering reads out the nearest scanned point; clicking one asks the window to print the layout at that defocus, so
+    the plot and the canvas show the same condition instead of two unrelated pictures."""
+
+    pointPicked = Signal(float, float)        # (dose, defocus_nm) of the scanned point under the cursor
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.scan: Scan | None = None
+        self._hits: list[tuple[float, float, QPointF]] = []      # (dose, defocus, screen point) of every plotted point
+        self._hover: tuple[float, float, QPointF] | None = None
+        self.setMouseTracking(True)
         self.setMinimumHeight(420)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def set_scan(self, result: Scan | None) -> None:
         self.scan = result
+        self._hover = None
         self.update()
+
+    # ------------------------------------------------------------------ interaction
+    def _nearest(self, pos) -> tuple[float, float, QPointF] | None:
+        best, best_d = None, 14.0 ** 2
+        for dose, defocus, point in self._hits:
+            distance = (point.x() - pos.x()) ** 2 + (point.y() - pos.y()) ** 2
+            if distance < best_d:
+                best, best_d = (dose, defocus, point), distance
+        return best
+
+    def mouseMoveEvent(self, ev) -> None:
+        hover = self._nearest(ev.position())
+        if hover != self._hover:
+            self._hover = hover
+            self.update()
+
+    def leaveEvent(self, _ev) -> None:
+        if self._hover is not None:
+            self._hover = None
+            self.update()
+
+    def mousePressEvent(self, ev) -> None:
+        hit = self._nearest(ev.position())
+        if hit is not None and ev.button() == Qt.MouseButton.LeftButton:
+            self.pointPicked.emit(hit[0], hit[1])
+
+    def _paint_hover(self, painter: QPainter, text: QColor) -> None:
+        if self._hover is None or self.scan is None:
+            return
+        dose, defocus, point = self._hover
+        cd = self.scan.cd(dose, defocus)
+        painter.setPen(QPen(text, 1.0, Qt.PenStyle.DotLine))
+        painter.drawLine(QPointF(point.x(), self.rect().top()), QPointF(point.x(), self.rect().bottom()))
+        painter.setBrush(QColor(text))
+        painter.drawEllipse(point, 3.2, 3.2)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        label = tr("win.hover").format(dose=dose, defocus=defocus, cd="—" if cd is None else f"{cd:.1f}")
+        width = painter.fontMetrics().horizontalAdvance(label) + 10.0
+        left = min(max(point.x() - width / 2.0, 2.0), self.width() - width - 2.0)
+        box = QRectF(left, max(2.0, point.y() - 22.0), width, 16.0)
+        background = QColor(self.palette().color(QPalette.ColorRole.Base))
+        background.setAlpha(235)
+        painter.fillRect(box, background)
+        painter.setPen(text)
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
 
     # ------------------------------------------------------------------ painting
     def paintEvent(self, _event) -> None:
@@ -98,6 +152,7 @@ class BossungView(QWidget):
         text = palette.color(QPalette.ColorRole.WindowText)
         painter.fillRect(self.rect(), palette.color(QPalette.ColorRole.Window))
         result = self.scan
+        self._hits = []
         if result is None or not result.points:
             painter.setPen(text)
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, tr("win.none"))
@@ -131,6 +186,7 @@ class BossungView(QWidget):
         self._paint_bossung(painter, result, boss, px, text, tick_font, faint)
         self._paint_window(painter, result, wplot, px, text, tick_font, faint)
         self._paint_axis(painter, wplot, px, z_lo, z_hi, text, tick_font)
+        self._paint_hover(painter, text)
 
     def _paint_bossung(self, painter: QPainter, result: Scan, rect: QRectF, px, text: QColor, tick_font: QFont,
                        faint: QColor) -> None:
@@ -175,7 +231,7 @@ class BossungView(QWidget):
         painter.drawText(QRectF(rect.left(), rect.top() - 17.0, rect.width(), 13.0), Qt.AlignmentFlag.AlignLeft,
                          tr("win.bossung"))
 
-        for index, (_dose, row) in enumerate(result.bossung().items()):
+        for index, (dose, row) in enumerate(result.bossung().items()):
             if not row:
                 continue
             color = QColor(CURVE_COLORS[index % len(CURVE_COLORS)])
@@ -184,8 +240,9 @@ class BossungView(QWidget):
             if len(points) > 1:
                 painter.drawPolyline(QPolygonF(points))
             painter.setBrush(color)
-            for point in points:
+            for point, (z, _cd) in zip(points, row, strict=True):
                 painter.drawEllipse(point, 1.8, 1.8)
+                self._hits.append((dose, z, point))       # what hovering and clicking look for
             painter.setBrush(Qt.BrushStyle.NoBrush)
 
         self._paint_legend(painter, result, rect, text, tick_font)
@@ -280,6 +337,8 @@ class BossungView(QWidget):
 class WindowPanel(QWidget):
     """Controls, the two plots and the window numbers."""
 
+    pointPicked = Signal(float, float)        # (dose, defocus_nm): the canvas should print at that defocus
+
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.recipe: Recipe | None = None
@@ -330,6 +389,7 @@ class WindowPanel(QWidget):
                 grid.addWidget(widget, row, col)
 
         self.view = BossungView(self)
+        self.view.pointPicked.connect(self.pointPicked.emit)
         self.txt = QTextBrowser(self)
         self.txt.setLineWrapMode(QTextBrowser.LineWrapMode.NoWrap)
         self.txt.setMaximumHeight(172)

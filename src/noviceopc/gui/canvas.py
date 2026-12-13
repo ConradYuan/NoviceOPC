@@ -12,6 +12,7 @@ from ..kernel.geometry import Polygon
 from ..kernel.resist import extract_contours
 from ..preview import PreviewEngine, ViewTransform, drag_delta, fragment_layers, fragment_segments, hit_test
 from ..preview.engine import Frame
+from .colors import epe_color
 from .i18n import tr
 
 Layer = tuple[int, int]
@@ -19,6 +20,7 @@ Layer = tuple[int, int]
 MAX_BIAS = 80.0          # nm, largest fragment shift the canvas allows
 HANDLE_PX = 8.0          # pick radius in screen pixels
 MIN_SCALE, MAX_SCALE = 0.02, 40.0
+GHOST_COLOR = QColor(255, 120, 200)
 
 
 def _lut() -> np.ndarray:
@@ -35,24 +37,13 @@ def _lut() -> np.ndarray:
 _LUT = _lut()
 
 
-def _epe_color(epe: float) -> QColor:
-    """Green at 0 nm, amber around 10 nm, red from 20 nm on."""
-    t = float(min(abs(epe), 20.0) / 20.0)
-    if t < 0.5:
-        a, b = QColor(60, 200, 120), QColor(240, 190, 60)
-    else:
-        a, b = QColor(240, 190, 60), QColor(235, 70, 60)
-    k = t * 2.0 if t < 0.5 else (t - 0.5) * 2.0
-    return QColor(int(a.red() + (b.red() - a.red()) * k), int(a.green() + (b.green() - a.green()) * k),
-                  int(a.blue() + (b.blue() - a.blue()) * k))
-
-
 class PreviewCanvas(QWidget):
     """Draws a :class:`Frame` and turns mouse / keyboard input into fragment deltas."""
 
     frameRendered = Signal(object)
     selectionChanged = Signal(object)
     rectangleDrawn = Signal(float, float, float, float)     # world coordinates of the drawn box
+    correctionCommitted = Signal(str)                       # 'drag' | 'nudge': a fragment shift the user finished
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -64,6 +55,7 @@ class PreviewCanvas(QWidget):
         self.contours: list[Polygon] = []
         self.layers: dict[Layer, list[Polygon]] = {}     # the whole layout, not only what is simulated
         self.visible: set[Layer] = set()
+        self.ghost: list[Polygon] = []                   # a reference mask to compare against, drawn dashed
         self.view = ViewTransform(1.0, (0.0, 0.0), (0.0, 0.0))
         self.selected: int | None = None
         # The three products of one simulation, each drawn as its own layer when its switch is on. Hiding the mask
@@ -97,8 +89,14 @@ class PreviewCanvas(QWidget):
         self._drag = None
         self.frame = None
         self.contours = []
+        self.ghost = []                     # a new layout makes every earlier mask meaningless
         self.selectionChanged.emit(None)
         self.fit()
+
+    def set_ghost(self, mask: list[Polygon] | None) -> None:
+        """Outline a reference mask on top of the current one, so before and after sit in the same picture."""
+        self.ghost = list(mask) if mask else []
+        self.update()
 
     def set_layers(self, layers: dict[Layer, list[Polygon]], visible: set[Layer]) -> None:
         """Tell the canvas about the whole layout and which of its layers to draw."""
@@ -211,6 +209,11 @@ class PreviewCanvas(QWidget):
             p.setPen(QPen(QColor(255, 176, 40), 1.4))
             p.drawPath(self._path(self._drawn(frame.mask)))
             self._paint_handles(p, eng, frame)
+        if self.ghost:
+            p.setPen(QPen(GHOST_COLOR, 1.2, Qt.PenStyle.DashDotLine))
+            p.drawPath(self._path(self.ghost))
+            p.setPen(GHOST_COLOR)
+            p.drawText(QPointF(10.0, 18.0), tr("canvas.ghost"))
         if self._draw_start is not None and self._draw_now is not None:
             a, b = self.view.to_screen(self._draw_start), self.view.to_screen(self._draw_now)
             p.setPen(QPen(QColor(255, 255, 255), 1.2, Qt.PenStyle.DashLine))
@@ -227,7 +230,7 @@ class PreviewCanvas(QWidget):
             if not drawn[i]:
                 continue
             chosen = i == self.selected
-            p.setPen(QPen(QColor(235, 70, 60) if chosen else _epe_color(epe[i]), 3.0 if chosen else 1.6))
+            p.setPen(QPen(QColor(235, 70, 60) if chosen else epe_color(epe[i]), 3.0 if chosen else 1.6))
             p.drawLine(QPointF(*s[0]), QPointF(*s[1]))
         if self.selected is not None:
             mid = seg[self.selected].mean(axis=0)
@@ -284,7 +287,9 @@ class PreviewCanvas(QWidget):
 
     def mouseReleaseEvent(self, ev: QMouseEvent) -> None:
         if ev.button() == Qt.MouseButton.LeftButton:
-            self._drag = None
+            if self._drag is not None:
+                self._drag = None
+                self.correctionCommitted.emit("drag")
             if self._draw_start is not None:
                 a, b = self._draw_start, self._draw_now if self._draw_now is not None else self._draw_start
                 self._draw_start = self._draw_now = None
@@ -331,6 +336,7 @@ class PreviewCanvas(QWidget):
         value = float(np.clip(eng.deltas[self.selected] + step, -MAX_BIAS, MAX_BIAS))
         eng.set_delta(self.selected, value)
         self.request_render()
+        self.correctionCommitted.emit("nudge")
 
     def keyPressEvent(self, ev: QKeyEvent) -> None:
         step = 5.0 if ev.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1.0

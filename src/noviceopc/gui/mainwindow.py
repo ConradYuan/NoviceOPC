@@ -1,15 +1,17 @@
-"""Main window: the canvas, the five dock panels, the toolbar and the status bar.
+"""Main window: the canvas, the dock panels, the toolbar and the status bar.
 
 This module wires things together and owns the actions; the panels own their widgets and :class:`Session` owns the
 worker thread, so neither has to reach into the other.
 
 It also owns the layout: every layer of the file is kept here, and the engine's target is derived from the subset the
-user ticked for simulation."""
+user ticked for simulation. Which panels exist is not decided here -- see :data:`noviceopc.gui.panels.PANELS`."""
 from __future__ import annotations
+
+from typing import Any, cast
 
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QCloseEvent
+from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -21,6 +23,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QTabWidget,
     QToolBar,
+    QWidget,
 )
 
 from .. import __version__
@@ -31,10 +34,14 @@ from ..preview import TIERS, PreviewEngine, Quality, layout_extent
 from ..process import CASES, Case, Node, Optics, Recipe, case_by_key, node_by_key, node_matching
 from ..process.layout_io import read_polygons, write_polygons
 from .canvas import MAX_BIAS, PreviewCanvas
+from .history import History, Snapshot
 from .i18n import LANGUAGES, language, set_language, tr
+from .panels import BOTTOM, PANELS, PanelSpec
 from .panels.cases import CasesPanel
 from .panels.glossary import GlossaryPanel
 from .panels.guide import GuidePanel
+from .panels.history import HistoryPanel
+from .panels.inspect import InspectorPanel
 from .panels.layers import LayersPanel
 from .panels.params import ParamsPanel
 from .panels.window import WindowPanel
@@ -43,7 +50,8 @@ from .session import Prepared, Session
 Layer = tuple[int, int]
 AUTO_GAIN = 0.6            # ~ 1 / MEEF, the same gain the model-based OPC engine uses
 MAX_GRID_PIXELS = 250_000   # refuse layouts that would make the preview unusable
-TAB_LAYERS = 3
+MAX_DEFOCUS = 300.0         # what the Parameters tab can hold; a scan may ask for more than that
+MENU_KEYS = ("menu.file", "menu.edit", "menu.view", "menu.help")
 
 
 def _by_layer(polys: list[Polygon]) -> dict[Layer, list[Polygon]]:
@@ -61,6 +69,8 @@ class MainWindow(QMainWindow):
         self.polygons: dict[Layer, list[Polygon]] = {}     # every layer of the file, simulated or not
         self.visible: set[Layer] = set()
         self.simulated: set[Layer] = set()
+        self.history = History()
+        self._ghost_index: int | None = None
         self.canvas = PreviewCanvas(self)
         self.setCentralWidget(self.canvas)
         self.session = Session(self)
@@ -71,14 +81,48 @@ class MainWindow(QMainWindow):
         self.session.warmFailed.connect(lambda text: self.statusBar().showMessage(
             tr("msg.warm_failed").format(error=text), 5000))
         self.canvas.frameRendered.connect(self._on_frame)
-        self.canvas.selectionChanged.connect(lambda _i: self._update_status())
+        self.canvas.selectionChanged.connect(self._on_selection)
         self.canvas.rectangleDrawn.connect(self._on_rectangle_drawn)
+        self.canvas.correctionCommitted.connect(self._on_correction)
         self._build_actions()
         self._build_toolbar()
         self._build_dock()
         self._build_status()
         self.retranslate()
         self.load_case(case_key)
+
+    # ------------------------------------------------------------------ panels
+    @property
+    def guide(self) -> GuidePanel:
+        return cast(GuidePanel, self.panels["guide"])
+
+    @property
+    def params(self) -> ParamsPanel:
+        return cast(ParamsPanel, self.panels["params"])
+
+    @property
+    def cases(self) -> CasesPanel:
+        return cast(CasesPanel, self.panels["cases"])
+
+    @property
+    def layers(self) -> LayersPanel:
+        return cast(LayersPanel, self.panels["layers"])
+
+    @property
+    def process_window(self) -> WindowPanel:
+        return cast(WindowPanel, self.panels["window"])
+
+    @property
+    def history_panel(self) -> HistoryPanel:
+        return cast(HistoryPanel, self.panels["history"])
+
+    @property
+    def glossary(self) -> GlossaryPanel:
+        return cast(GlossaryPanel, self.panels["glossary"])
+
+    @property
+    def inspector(self) -> InspectorPanel:
+        return cast(InspectorPanel, self.panels["inspector"])
 
     # ------------------------------------------------------------------ construction
     def _build_actions(self) -> None:
@@ -92,9 +136,13 @@ class MainWindow(QMainWindow):
         self.act_draw = QAction(self)
         self.act_reset = QAction(self)
         self.act_auto = QAction(self)
+        self.act_undo = QAction(self)
+        self.act_redo = QAction(self)
         self.act_edit.setCheckable(True)
         self.act_draw.setCheckable(True)
         self.act_edit.setChecked(True)
+        self.act_undo.setShortcut(QKeySequence.StandardKey.Undo)
+        self.act_redo.setShortcut(QKeySequence.StandardKey.Redo)
         self.act_open.triggered.connect(self.open_gds)
         self.act_save.triggered.connect(self.save_mask)
         self.act_export.triggered.connect(self.export_view)
@@ -105,6 +153,8 @@ class MainWindow(QMainWindow):
         self.act_draw.triggered.connect(lambda: self._set_mode("draw"))
         self.act_reset.triggered.connect(self.reset_corrections)
         self.act_auto.triggered.connect(self.auto_step)
+        self.act_undo.triggered.connect(self.undo)
+        self.act_redo.triggered.connect(self.redo)
 
     def _build_toolbar(self) -> None:
         bar = QToolBar(self)
@@ -116,6 +166,8 @@ class MainWindow(QMainWindow):
         bar.addSeparator()
         bar.addAction(self.act_edit)
         bar.addAction(self.act_draw)
+        bar.addAction(self.act_undo)
+        bar.addAction(self.act_redo)
         bar.addAction(self.act_reset)
         bar.addAction(self.act_auto)
         bar.addAction(self.act_fit)
@@ -143,37 +195,50 @@ class MainWindow(QMainWindow):
         m_file.addAction(self.act_export)
         m_file.addSeparator()
         m_file.addAction(self.act_quit)
+        m_edit = self.menuBar().addMenu("")
+        m_edit.addAction(self.act_undo)
+        m_edit.addAction(self.act_redo)
+        m_edit.addSeparator()
+        m_edit.addAction(self.act_reset)
+        m_edit.addAction(self.act_auto)
         m_view = self.menuBar().addMenu("")
         m_view.addAction(self.act_fit)
         m_help = self.menuBar().addMenu("")
         m_help.addAction(self.act_about)
-        self._menus = [m_file, m_view, m_help]
+        self._menus = [m_file, m_edit, m_view, m_help]
 
     def _build_dock(self) -> None:
-        self.guide = GuidePanel()
-        self.params = ParamsPanel()
-        self.cases = CasesPanel()
-        self.layers = LayersPanel()
-        self.process_window = WindowPanel()
-        self.glossary = GlossaryPanel()
+        """Build every registered panel and put it where its spec says. Nothing here names a panel.
+
+        The panels are kept in a plain dict and reached through the typed properties below: what a panel can do is
+        whatever its spec wired up, and the window only ever asks for `retranslate` and `set_interactive`."""
+        self.panels: dict[str, Any] = {}
+        self.docks: dict[str, QDockWidget] = {}
+        self._tab_specs: list[PanelSpec] = []
         self.tabs = QTabWidget(self)
         self.tabs.setMinimumWidth(440)      # the process-window charts need the width
-        for panel in (self.guide, self.params, self.cases, self.layers, self.process_window, self.glossary):
-            self.tabs.addTab(panel, "")
-        self.guide.actionRequested.connect(self._do_step)
-        self.params.opticsEdited.connect(self._on_optics_edited)
-        self.params.thresholdEdited.connect(self._on_threshold_edited)
-        self.params.nodeChosen.connect(self._on_node_chosen)
-        self.params.reanchorRequested.connect(self._reanchor)
-        self.cases.loadRequested.connect(self.load_case)
-        self.layers.visibilityChanged.connect(self._on_visibility)
-        self.layers.simulationChanged.connect(self._on_simulation)
-        self.layers.resultLayersChanged.connect(self.canvas.set_result_layers)
+        for spec in PANELS:
+            panel = spec.factory()
+            self.panels[spec.key] = panel
+            if spec.wire is not None:
+                spec.wire(self, panel)
+            if spec.area == BOTTOM:
+                self.docks[spec.key] = self._dock(panel, Qt.DockWidgetArea.BottomDockWidgetArea)
+            else:
+                self._tab_specs.append(spec)
+                self.tabs.addTab(panel, "")
+        self.docks["side"] = self._dock(self.tabs, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.docks["side"].setWindowTitle(tr("dock.side"))
+        for dock in self.docks.values():                 # every dock can be hidden and brought back from the View menu
+            self._menus[2].addAction(dock.toggleViewAction())
+
+    def _dock(self, widget: QWidget, area: Qt.DockWidgetArea) -> QDockWidget:
         dock = QDockWidget(self)
-        dock.setWidget(self.tabs)
+        dock.setWidget(widget)
         dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable
                          | QDockWidget.DockWidgetFeature.DockWidgetFloatable)
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
+        self.addDockWidget(area, dock)
+        return dock
 
     def _build_status(self) -> None:
         self.lbl_grid = QLabel(self)
@@ -193,26 +258,32 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ text
     def retranslate(self) -> None:
         self.setWindowTitle(tr("app.title"))
-        for menu, key in zip(self._menus, ("menu.file", "menu.view", "menu.help"), strict=True):
+        for menu, key in zip(self._menus, MENU_KEYS, strict=True):
             menu.setTitle(tr(key))
         for act, key in [(self.act_open, "action.open_gds"), (self.act_save, "action.save_mask"),
                          (self.act_export, "action.export_view"),
                          (self.act_quit, "action.quit"), (self.act_fit, "action.fit"),
                          (self.act_about, "action.about"), (self.act_edit, "tool.edit"),
                          (self.act_draw, "tool.draw"), (self.act_reset, "action.reset"),
-                         (self.act_auto, "action.auto")]:
+                         (self.act_auto, "action.auto"), (self.act_undo, "hist.undo"),
+                         (self.act_redo, "hist.redo")]:
             act.setText(tr(key))
         self.lbl_quality.setText(tr("label.quality"))
         self.lbl_language.setText(tr("label.language"))
         for i, name in enumerate(TIERS):
             self.cmb_quality.setItemText(i, tr(f"quality.{name}"))
-        for i, key in enumerate(("tab.guide", "tab.params", "tab.cases", "tab.layers", "tab.window",
-                                 "tab.glossary")):
-            self.tabs.setTabText(i, tr(key))
+        for i, spec in enumerate(self._tab_specs):
+            self.tabs.setTabText(i, tr(spec.title))
+        for key, dock in self.docks.items():
+            if key != "side":
+                dock.setWindowTitle(tr(self._spec(key).title))
         self.lbl_hint.setText(tr("status.hint"))
-        for panel in (self.guide, self.params, self.cases, self.layers, self.process_window, self.glossary):
+        for panel in self.panels.values():
             panel.retranslate()
         self._update_status()
+
+    def _spec(self, key: str) -> PanelSpec:
+        return next(spec for spec in PANELS if spec.key == key)
 
     # ------------------------------------------------------------------ cases, nodes and the worker
     @property
@@ -280,6 +351,7 @@ class MainWindow(QMainWindow):
         self._sync_layers()
         self._sync_window()
         self.canvas.render_now()
+        self._reset_history(prepared.case.title[language()] if prepared.case is not None else tr("hist.start"))
         if prepared.case is not None:
             self.session.prewarm([c.recipe for c in CASES])
 
@@ -298,11 +370,8 @@ class MainWindow(QMainWindow):
         self.canvas.update()
         for w in (self.canvas, self.act_reset, self.act_auto, self.act_save, self.act_export, self.act_fit):
             w.setEnabled(not busy)
-        self.guide.set_interactive(not busy)
-        self.params.set_interactive(not busy)
-        self.cases.set_interactive(not busy)
-        self.layers.setEnabled(not busy)
-        self.process_window.set_interactive(not busy)
+        for spec in PANELS:
+            spec.lock(self.panels[spec.key], not busy)
         if busy:
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             self.statusBar().showMessage(what or "")
@@ -339,13 +408,14 @@ class MainWindow(QMainWindow):
         self._sync_layers()
         self._sync_window()
         self.canvas.render_now()
+        self._reset_history(tr("hist.start"))
         return True
 
-    def _on_visibility(self) -> None:
+    def on_visibility(self) -> None:
         self.visible = self.layers.visible()
         self.canvas.set_visible(self.visible)
 
-    def _on_simulation(self) -> None:
+    def on_simulation(self) -> None:
         chosen = self.layers.simulated()
         if not chosen:
             # Nothing to print, and the engine cannot be built for an empty target. Say so in the status bar rather
@@ -375,11 +445,11 @@ class MainWindow(QMainWindow):
         self.simulated = {max(self.polygons, key=lambda k: (len(self.polygons[k]), -k[0], -k[1]))}
         return self._rebuild_target("action.open_gds")
 
-    def _on_node_chosen(self, key: str) -> None:
+    def on_node_chosen(self, key: str) -> None:
         if key != "custom":
             self.apply_node(node_by_key(key))
 
-    def _on_optics_edited(self) -> None:
+    def on_optics_edited(self) -> None:
         eng = self._eng()
         eng.set_imager(self.params.optics().imager())
         self.params.sync_readouts(eng)
@@ -388,16 +458,24 @@ class MainWindow(QMainWindow):
         self.params.schedule_reanchor()
         self._sync_window()
 
-    def _on_threshold_edited(self, value: float) -> None:
+    def on_threshold_edited(self, value: float) -> None:
         self._eng().set_resist(ConstantThreshold(value))
         self._sync_window()
         self.canvas.request_render()
 
-    def _reanchor(self) -> None:
+    def reanchor(self) -> None:
         self.params.cancel_reanchor()
         self.statusBar().showMessage(tr("param.anchoring"))
-        self.params.set_threshold(self._recipe().threshold())     # fires _on_threshold_edited
+        self.params.set_threshold(self._recipe().threshold())     # fires on_threshold_edited
         self.statusBar().clearMessage()
+
+    def apply_defocus(self, dose: float, defocus_nm: float) -> None:
+        """Print what is on screen at the focus of a scanned point, so the plot and the canvas show one condition.
+
+        Only the focus is applied. Dose in the scan means "the same process, exposed a little more or less", which the
+        threshold would have to be scaled for -- and re-anchoring it for the new focus would undo that immediately."""
+        self.params.sp_defocus.setValue(float(np.clip(defocus_nm, -MAX_DEFOCUS, MAX_DEFOCUS)))
+        self.statusBar().showMessage(tr("msg.defocus_applied").format(defocus=defocus_nm, dose=dose), 5000)
 
     def _on_quality(self) -> None:
         self._eng().set_quality(self._quality())
@@ -407,22 +485,104 @@ class MainWindow(QMainWindow):
         set_language(self.cmb_language.currentData())
         self.retranslate()
 
+    # ------------------------------------------------------------------ history, undo and comparison
+    def _snapshot(self, label: str) -> Snapshot | None:
+        eng, frame = self.canvas.engine, self.canvas.frame
+        if eng is None or frame is None:
+            return None
+        epe = frame.epe
+        rms = float(np.sqrt(np.mean(epe ** 2))) if len(epe) else 0.0
+        worst = float(np.abs(epe).max()) if len(epe) else 0.0
+        return Snapshot(label, np.array(eng.deltas, dtype=float), rms, worst)
+
+    def commit(self, label: str) -> None:
+        """Record the mask as it is now. Renders first, so the EPE on the step is the number the user is looking at."""
+        if self.canvas.engine is None or self.busy:
+            return
+        self.canvas.render_now()
+        snapshot = self._snapshot(label)
+        if snapshot is not None and self.history.push(snapshot):
+            self._sync_history()
+
+    def _reset_history(self, label: str) -> None:
+        """A new layout has no history of its own, and nothing earlier can be compared against it."""
+        snapshot = self._snapshot(label)
+        if snapshot is None:
+            return
+        self.history.reset(snapshot)
+        self._ghost_index = None
+        self.canvas.set_ghost(None)
+        self._sync_history()
+
+    def _apply_snapshot(self, snapshot: Snapshot | None) -> None:
+        eng = self.canvas.engine
+        if snapshot is None or eng is None or len(snapshot.deltas) != len(eng.deltas):
+            return
+        eng.deltas[:] = snapshot.deltas
+        self.canvas.render_now()
+        self._sync_history()
+
+    def undo(self) -> None:
+        self._apply_snapshot(self.history.undo())
+
+    def redo(self) -> None:
+        self._apply_snapshot(self.history.redo())
+
+    def restore_step(self, index: int) -> None:
+        self._apply_snapshot(self.history.go_to(index))
+
+    def set_ghost(self, index: object) -> None:
+        """Outline the mask of an earlier step on the canvas, or stop comparing."""
+        self._ghost_index = index if isinstance(index, int) else None
+        self._sync_ghost()
+
+    def _sync_ghost(self) -> None:
+        eng = self.canvas.engine
+        entries = self.history.entries
+        snapshot = entries[self._ghost_index] if self._ghost_index is not None and self._ghost_index < len(entries) \
+            else None
+        if snapshot is None or eng is None or len(snapshot.deltas) != len(eng.deltas):
+            self._ghost_index = None
+            self.canvas.set_ghost(None)
+        else:
+            self.canvas.set_ghost(eng.fl.build(snapshot.deltas.tolist()))
+        self._sync_history()
+
+    def _sync_history(self) -> None:
+        self.history_panel.set_history(self.history, self._ghost_index)
+        self.act_undo.setEnabled(self.history.can_undo and not self.busy)
+        self.act_redo.setEnabled(self.history.can_redo and not self.busy)
+
+    def _on_correction(self, kind: str) -> None:
+        index = self.canvas.selected
+        self.commit(tr("hist.drag" if kind == "drag" else "hist.nudge").format(i=index))
+
     # ------------------------------------------------------------------ guide actions
-    def _do_step(self, kind: str) -> None:
+    def do_step(self, kind: str) -> None:
         if kind == "params":
-            self.tabs.setCurrentIndex(1)
+            self.tabs.setCurrentWidget(self.params)
         elif kind.startswith("case:"):
             self.load_case(kind[5:])
         elif kind.startswith("threshold:"):
             self.params.set_threshold(self.params.threshold() + float(kind.split(":")[1]))
         elif kind == "select:worst":
-            frame = self.canvas.frame
-            if frame is not None and len(frame.epe):
-                self.canvas.selected = int(np.argmax(np.abs(frame.epe)))
-                self.canvas.selectionChanged.emit(self.canvas.selected)
-                self.canvas.update()
+            self.select_worst()
         elif kind == "auto":
             self.auto_step()
+
+    def select_worst(self) -> None:
+        """Pick the fragment with the largest placement error -- the one worth looking at first."""
+        frame = self.canvas.frame
+        if frame is None or not len(frame.epe):
+            return
+        self.canvas.selected = int(np.argmax(np.abs(frame.epe)))
+        self.canvas.selectionChanged.emit(self.canvas.selected)
+        self.canvas.update()
+
+    def show_term(self, key: str) -> None:
+        """Open the glossary at one term, for a view that mentions it."""
+        self.tabs.setCurrentWidget(self.glossary)
+        self.glossary.show_term(key)
 
     # ------------------------------------------------------------------ actions
     def _set_mode(self, mode: str) -> None:
@@ -433,6 +593,7 @@ class MainWindow(QMainWindow):
     def reset_corrections(self) -> None:
         self._eng().deltas[:] = 0.0
         self.canvas.request_render()
+        self.commit(tr("hist.reset"))
 
     def auto_step(self) -> None:
         """One EPE-feedback iteration on every fragment: move the mask edge against the placement error."""
@@ -441,6 +602,7 @@ class MainWindow(QMainWindow):
             return
         eng.deltas = np.clip(eng.deltas - AUTO_GAIN * frame.epe, -MAX_BIAS, MAX_BIAS)
         self.canvas.request_render()
+        self.commit(tr("hist.auto"))
 
     def open_gds(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, tr("action.open_gds"), "", "GDSII (*.gds *.gds2);;All files (*)")
@@ -458,7 +620,7 @@ class MainWindow(QMainWindow):
         if not self._set_target(polys):
             return
         # The busiest layer is simulated by default; everything else is there to be ticked in the Layers tab.
-        self.tabs.setCurrentIndex(TAB_LAYERS)
+        self.tabs.setCurrentWidget(self.layers)
 
     def save_mask(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, tr("action.save_mask"), "mask.gds", "GDSII (*.gds)")
@@ -489,6 +651,11 @@ class MainWindow(QMainWindow):
     def _on_frame(self, frame) -> None:
         self.lbl_frame.setText(tr("status.frame").format(ms=frame.seconds * 1e3))
         self._update_status()
+        self.inspector.set_context(self.canvas.engine, frame, self.canvas.selected)
+
+    def _on_selection(self, _index: int | None) -> None:
+        self._update_status()
+        self.inspector.set_context(self.canvas.engine, self.canvas.frame, self.canvas.selected)
 
     def _update_status(self) -> None:
         eng, frame = self.canvas.engine, self.canvas.frame

@@ -17,6 +17,7 @@ from noviceopc.preview import (
     PreviewEngine,
     ViewTransform,
     drag_delta,
+    edge_profile,
     fragment_segments,
     hit_test,
     rasterize_block,
@@ -125,6 +126,38 @@ def test_drag_delta_sign():
     assert drag_delta(view, (0.0, 1.0), (100.0, 100.0), (100.0, 90.0)) == pytest.approx(5.0)   # screen y is flipped
     assert drag_delta(view, (-1.0, 0.0), (100.0, 100.0), (110.0, 100.0)) == pytest.approx(-5.0)
     assert drag_delta(view, (1.0, 0.0), (100.0, 100.0), (100.0, 100.0)) == pytest.approx(0.0)
+
+
+# ------------------------------------------------------------------------------------------------ the edge profile
+def test_edge_profile_reproduces_the_engine_epe():
+    """The inspector explains a fragment with this cut, so the number it reads off has to be the engine's own EPE."""
+    eng = _engine()
+    frame = eng.render()
+    midpoints, normals = eng.fl.midpoints(), eng.fl.normals()
+    for i in range(len(frame.epe)):
+        profile = edge_profile(frame.field, frame.level, frame.grid, midpoints[i], normals[i], eng.deltas[i])
+        assert profile.epe_nm == pytest.approx(float(frame.epe[i]), abs=1e-6)
+        assert profile.margin == pytest.approx(profile.at_edge - frame.level)
+
+
+def test_edge_profile_is_sampled_along_the_normal_around_the_drawn_edge():
+    eng = _engine()
+    frame = eng.render()
+    midpoints, normals = eng.fl.midpoints(), eng.fl.normals()
+    profile = edge_profile(frame.field, frame.level, frame.grid, midpoints[0], normals[0], 12.0, half_width_nm=40.0)
+    assert profile.offsets[0] == pytest.approx(-40.0)
+    assert profile.offsets[-1] == pytest.approx(40.0)
+    assert profile.delta_nm == 12.0
+    assert len(profile.offsets) == len(profile.field)
+    assert np.all(np.diff(profile.offsets) > 0.0)
+
+
+def test_edge_profile_reports_no_edge_when_nothing_prints_there():
+    """A level no sample reaches has no crossing: the caller gets None, not a saturated number."""
+    eng = _engine()
+    frame = eng.render()
+    profile = edge_profile(frame.field, 5.0, frame.grid, eng.fl.midpoints()[0], eng.fl.normals()[0])
+    assert profile.epe_nm is None and profile.slope == 0.0
 
 
 # ------------------------------------------------------------------------------------------------ packaging
