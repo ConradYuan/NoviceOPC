@@ -231,6 +231,10 @@ class MainWindow(QMainWindow):
         self.docks["side"].setWindowTitle(tr("dock.side"))
         for dock in self.docks.values():                 # every dock can be hidden and brought back from the View menu
             self._menus[2].addAction(dock.toggleViewAction())
+        if "inspector" in self.docks:
+            # A generous first height for the inspector. It must never force the dock off screen: every widget inside
+            # it has a small minimum, so a short window shrinks the dock instead of hiding it.
+            self.resizeDocks([self.docks["inspector"]], [230], Qt.Orientation.Vertical)
 
     def _dock(self, widget: QWidget, area: Qt.DockWidgetArea) -> QDockWidget:
         dock = QDockWidget(self)

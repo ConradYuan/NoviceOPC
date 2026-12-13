@@ -49,7 +49,7 @@ class PreviewCanvas(QWidget):
         super().__init__(parent)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setMinimumSize(480, 360)
+        self.setMinimumSize(400, 280)      # small enough that the canvas + the inspector dock fit a short window
         self.engine: PreviewEngine | None = None
         self.frame: Frame | None = None
         self.contours: list[Polygon] = []

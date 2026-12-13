@@ -90,7 +90,9 @@ class BossungView(QWidget):
         self._hits: list[tuple[float, float, QPointF]] = []      # (dose, defocus, screen point) of every plotted point
         self._hover: tuple[float, float, QPointF] | None = None
         self.setMouseTracking(True)
-        self.setMinimumHeight(420)
+        # A small minimum on purpose: this plot is the tallest thing in the side dock, and a large minimum here raises
+        # the window's minimum height until Qt has to hide the dock under the canvas to make room.
+        self.setMinimumHeight(200)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def set_scan(self, result: Scan | None) -> None:

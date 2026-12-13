@@ -416,8 +416,9 @@ def test_the_inspector_explains_the_selected_fragment(win):
     assert panel.profile is not None
     assert panel.profile.epe_nm == pytest.approx(float(canvas.frame.epe[i]), abs=1e-6)   # same number as the canvas
     assert f"#{i}" in panel.lbl_title.text()
-    assert "EPE" in panel.lbl_numbers.text()
-    assert panel.lbl_why.text()                                     # cause and remedy, not an empty box
+    report = panel.txt.toPlainText()
+    assert "EPE" in report and "nm" in report
+    assert len(report.splitlines()) >= 3            # facts and a sentence of cause plus remedy, not an empty box
     assert panel.view.grab().width() > 0                            # the cut painted without a crash
     assert panel.histogram.grab().width() > 0
 
@@ -427,16 +428,36 @@ def test_the_inspector_shows_the_whole_layout_when_nothing_is_selected(win):
     canvas.selected = None
     canvas.selectionChanged.emit(None)
     assert panel.profile is None
-    assert str(len(canvas.frame.epe)) in panel.lbl_numbers.text()   # the summary counts every fragment
-    assert panel.lbl_why.text()
+    assert str(len(canvas.frame.epe)) in panel.txt.toPlainText()    # the summary counts every fragment
+    assert panel.txt.toPlainText()
 
 
-def test_a_term_button_opens_the_glossary_at_that_term(win):
+def test_a_term_link_opens_the_glossary_at_that_term(win):
+    from PySide6.QtCore import QUrl
+
     from noviceopc.gui.content import term_index
 
-    win.inspector.term_buttons["epe"].click()
+    win.inspector.txt.anchorClicked.emit(QUrl("term:epe"))
     assert win.tabs.currentWidget() is win.glossary
     assert win.glossary.currentRow() == term_index("epe")
+
+
+def test_the_inspector_stays_on_screen_when_the_window_is_short(win):
+    """The dock under the canvas used to be the first thing Qt hid when the window got short: the side panels claimed
+    a minimum height that the window could not meet. Every panel now has a small minimum, so the window clamps instead
+    and the inspector keeps its room."""
+    win.show()
+    _settle(win)
+    for height in (900, 760, 640):
+        win.resize(1400, height)
+        for _ in range(3):
+            QApplication.processEvents()
+        dock = win.docks["inspector"]
+        assert dock.isVisible(), f"the inspector was hidden at 1400x{height}"
+        assert win.inspector.txt.height() > 40, "the explanation was squeezed away"
+    win.select_worst()
+    QApplication.processEvents()
+    assert not win.inspector.txt.verticalScrollBar().isVisible()    # the sentence fits without scrolling
 
 
 # ---------------------------------------------------------------------------------------- history and comparison

@@ -45,7 +45,7 @@ def sample_field(image: np.ndarray, grid: Grid, points: np.ndarray) -> NDArray[n
     pts = np.asarray(points, float)
     ix = (pts[:, 0] - grid.x0) / grid.pixel - 0.5
     iy = (pts[:, 1] - grid.y0) / grid.pixel - 0.5
-    return np.asarray(ndimage.map_coordinates(image, [iy, ix], order=3, mode="nearest"), dtype=float)
+    return np.asarray(ndimage.map_coordinates(image, [iy, ix], order=3, mode="nearest"), dtype=np.float64)
 
 
 def edge_profile(field: np.ndarray, level: float, grid: Grid, midpoint, normal, delta_nm: float = 0.0,
@@ -56,7 +56,9 @@ def edge_profile(field: np.ndarray, level: float, grid: Grid, midpoint, normal, 
     there at all (the feature is missing, or it merged with its neighbour), and `edge_nm` is None rather than a
     saturated number the caller would have to guess the meaning of."""
     step = grid.pixel / SAMPLES_PER_PIXEL
-    offsets = np.arange(-half_width_nm, half_width_nm + 0.5 * step, step)
+    # Annotated explicitly: numpy's stubs infer a fixed one-dimensional shape from np.arange, and this array is handed
+    # to a field declared as NDArray[np.float64].
+    offsets: NDArray[np.float64] = np.arange(-half_width_nm, half_width_nm + 0.5 * step, step, dtype=np.float64)
     n = np.asarray(normal, float)
     n = n / max(float(np.hypot(*n)), 1e-12)
     values = sample_field(field, grid, np.asarray(midpoint, float)[None, :] + n[None, :] * offsets[:, None])

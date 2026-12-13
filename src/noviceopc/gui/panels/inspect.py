@@ -2,24 +2,36 @@
 
 The canvas answers *where* an edge prints wrong; this answers *why*. Select a fragment and the cut along its normal
 appears: the field, the threshold it has to cross, the edge as drawn, the edge as corrected, and the printed edge the
-threshold actually produces. The numbers below it are read off that picture, so "EPE -10.9 nm" stops being a number in
+threshold actually produces. The numbers beside it are read off that picture, so "EPE -10.9 nm" stops being a number in
 a status bar and becomes a shape.
 
 Nothing selected shows the other half of the story: how the placement error is distributed over every fragment, which
 is where to look next. Terms are inline -- clicking one opens it in the glossary rather than making the reader go and
-find it."""
+find it.
+
+The dock is short and wide, so every part of it has a small minimum: when the window is squeezed, this panel must give
+way by shrinking, never by forcing the dock off the screen."""
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from numpy.typing import NDArray
+from PySide6.QtCore import QPointF, QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPalette, QPen, QPolygonF
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ...preview import PreviewEngine, Profile, edge_profile, fragment_layers
 from ...preview.engine import Frame
 from ..colors import EPE_OK_NM, epe_color
-from ..content import GLOSSARY, term_index
-from ..i18n import language, tr
+from ..i18n import tr
 
 FIELD_COLOR = QColor(90, 160, 240)
 PRINTED_FILL = QColor(90, 160, 240, 38)
@@ -36,7 +48,7 @@ class ProfileView(QWidget):
         super().__init__(parent)
         self.profile: Profile | None = None
         self.tone = "clear_field"
-        self.setMinimumSize(360, 170)
+        self.setMinimumSize(240, 100)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def set_profile(self, profile: Profile | None, tone: str = "clear_field") -> None:
@@ -63,7 +75,7 @@ class ProfileView(QWidget):
         faint = QColor(text)
         faint.setAlpha(60)
 
-        rect = QRectF(44.0, 20.0, max(60.0, self.width() - 44.0 - 14.0), max(60.0, self.height() - 20.0 - 26.0))
+        rect = QRectF(42.0, 22.0, max(60.0, self.width() - 42.0 - 12.0), max(50.0, self.height() - 22.0 - 26.0))
         painter.fillRect(rect, base)
         painter.setPen(QPen(faint, 1.0))
         painter.drawRect(rect)
@@ -78,24 +90,25 @@ class ProfileView(QWidget):
             return rect.bottom() - value / top * rect.height()
 
         self._paint_printed(painter, profile, rect, px, py, text)
+        self._paint_y_scale(painter, rect, py, top, profile.level, text, faint)
         painter.setPen(QPen(QColor(text.red(), text.green(), text.blue(), 150), 1.0, Qt.PenStyle.DashLine))
         painter.drawLine(QPointF(rect.left(), py(profile.level)), QPointF(rect.right(), py(profile.level)))
-        painter.setPen(text)
-        painter.drawText(QRectF(rect.left() + 6.0, py(profile.level) - 15.0, 160.0, 14.0),
-                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                         tr("insp.level").format(level=profile.level))
+        label = tr("insp.level").format(level=profile.level)
+        self._paint_boxed(painter, QPointF(rect.left() + 6.0, py(profile.level)), label, text,
+                          Qt.AlignmentFlag.AlignLeft)
 
         painter.setPen(QPen(FIELD_COLOR, 1.8))
         painter.drawPolyline(QPolygonF([QPointF(px(float(o)), py(float(v)))
                                         for o, v in zip(profile.offsets, profile.field, strict=True)]))
 
-        self._paint_edge(painter, rect, px, 0.0, DRAWN_EDGE, tr("insp.edge_drawn"), Qt.PenStyle.SolidLine)
+        taken: list[tuple[float, float]] = []
+        self._paint_edge(painter, rect, px, 0.0, DRAWN_EDGE, tr("insp.edge_drawn"), Qt.PenStyle.SolidLine, taken)
         if abs(profile.delta_nm) > 1e-9:
             self._paint_edge(painter, rect, px, profile.delta_nm, MASK_EDGE, tr("insp.edge_mask"),
-                             Qt.PenStyle.DashLine)
+                             Qt.PenStyle.DashLine, taken)
         if profile.edge_nm is not None:
             self._paint_edge(painter, rect, px, profile.edge_nm, PRINTED_EDGE, tr("insp.edge_printed"),
-                             Qt.PenStyle.SolidLine)
+                             Qt.PenStyle.SolidLine, taken)
             self._paint_error(painter, rect, px, py(profile.level), profile.edge_nm, text)
 
         painter.setPen(text)
@@ -104,6 +117,33 @@ class ProfileView(QWidget):
                              f"{offset:+.0f}" if offset else "0")
         painter.drawText(QRectF(rect.left(), rect.bottom() + 15.0, rect.width(), 13.0), Qt.AlignmentFlag.AlignCenter,
                          tr("insp.axis"))
+
+    def _paint_boxed(self, painter: QPainter, at: QPointF, label: str, text: QColor,
+                     align: Qt.AlignmentFlag) -> None:
+        """Draw a label on the plot with a solid backing, so a curve behind it cannot eat the text."""
+        width = painter.fontMetrics().horizontalAdvance(label) + 8.0
+        left = min(max(at.x(), 2.0), self.width() - width - 2.0)
+        box = QRectF(left, at.y() - 8.0, width, 15.0)
+        background = QColor(self.palette().color(QPalette.ColorRole.Base))
+        background.setAlpha(230)
+        painter.fillRect(box, background)
+        painter.setPen(text)
+        painter.drawText(box, align | Qt.AlignmentFlag.AlignVCenter, label)
+
+    def _paint_y_scale(self, painter: QPainter, rect: QRectF, py, top: float, level: float, text: QColor,
+                       faint: QColor) -> None:
+        """Three numbers on the left: zero, the threshold and the top of the cut. Without them the curve is a shape."""
+        painter.setPen(QPen(faint, 1.0))
+        painter.drawLine(QPointF(rect.left(), rect.top()), QPointF(rect.right(), rect.top()))
+        painter.setPen(text)
+        seen: list[float] = []
+        for value in (0.0, level, top):
+            y = py(value)
+            if any(abs(y - other) < 11.0 for other in seen):
+                continue
+            seen.append(y)
+            painter.drawText(QRectF(rect.left() - 38.0, y - 7.0, 34.0, 14.0),
+                             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{value:.2f}")
 
     def _paint_printed(self, painter: QPainter, profile: Profile, rect: QRectF, px, py, text: QColor) -> None:
         """Shade where the feature prints: below the threshold on a clear field, above it on a dark one."""
@@ -120,24 +160,29 @@ class ProfileView(QWidget):
                          Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, tr("insp.printed"))
 
     def _paint_edge(self, painter: QPainter, rect: QRectF, px, offset: float, color: QColor, label: str,
-                    style: Qt.PenStyle) -> None:
+                    style: Qt.PenStyle, taken: list[tuple[float, float]]) -> None:
         x = px(offset)
         painter.setPen(QPen(color, 1.4, style))
         painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
+        width = painter.fontMetrics().horizontalAdvance(label) + 6.0
+        span = (x - width / 2.0, x + width / 2.0)
+        if any(span[0] < right + 3.0 and left - 3.0 < span[1] for left, right in taken):
+            return                                   # two edges close together: the line alone still says where
+        taken.append(span)
         painter.setPen(color)
-        painter.drawText(QRectF(x - 40.0, rect.top() - 16.0, 80.0, 13.0), Qt.AlignmentFlag.AlignCenter, label)
+        painter.drawText(QRectF(span[0], rect.top() - 16.0, width, 13.0), Qt.AlignmentFlag.AlignCenter, label)
 
     def _paint_error(self, painter: QPainter, rect: QRectF, px, y: float, epe: float, text: QColor) -> None:
         """The distance this whole picture is about: drawn edge to printed edge, at threshold height."""
         x0, x1 = px(0.0), px(epe)
         painter.setPen(QPen(epe_color(epe), 3.0))
         painter.drawLine(QPointF(x0, y), QPointF(x1, y))
-        painter.setPen(text)
         label = tr("insp.epe").format(epe=epe)
         width = painter.fontMetrics().horizontalAdvance(label) + 8.0
         left = min(max(0.5 * (x0 + x1) - width / 2.0, rect.left() + 2.0), rect.right() - width - 2.0)
         above = y - 18.0 > rect.top() + 14.0
-        painter.drawText(QRectF(left, y - 18.0 if above else y + 4.0, width, 14.0), Qt.AlignmentFlag.AlignCenter, label)
+        self._paint_boxed(painter, QPointF(left, y - 18.0 if above else y + 4.0), label, text,
+                          Qt.AlignmentFlag.AlignLeft)
 
 
 class EpeHistogram(QWidget):
@@ -145,13 +190,13 @@ class EpeHistogram(QWidget):
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.epe = np.zeros(0)
+        self.epe: NDArray[np.float64] = np.zeros(0)
         self.selected: int | None = None
-        self.setMinimumSize(200, 150)
+        self.setMinimumSize(140, 60)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
 
-    def set_data(self, epe: np.ndarray, selected: int | None) -> None:
-        self.epe = np.asarray(epe, float)
+    def set_data(self, epe: NDArray[np.float64], selected: int | None) -> None:
+        self.epe = np.asarray(epe, dtype=np.float64)
         self.selected = selected
         self.update()
 
@@ -169,7 +214,7 @@ class EpeHistogram(QWidget):
         font.setPointSizeF(max(7.5, font.pointSizeF() - 1.0))
         painter.setFont(font)
 
-        rect = QRectF(8.0, 8.0, max(40.0, self.width() - 16.0), max(40.0, self.height() - 8.0 - 18.0))
+        rect = QRectF(8.0, 8.0, max(40.0, self.width() - 16.0), max(30.0, self.height() - 8.0 - 16.0))
         span = max(5.0, float(np.abs(self.epe).max()))
         counts, edges = np.histogram(self.epe, bins=BINS, range=(-span, span))
         tallest = max(int(np.max(counts)), 1)
@@ -189,10 +234,10 @@ class EpeHistogram(QWidget):
             painter.setPen(QPen(QColor(235, 70, 60), 2.0))
             painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
         painter.setPen(text)
-        for value in (-span, 0.0, span):
-            x = zero + value / span * (rect.width() / 2.0)
-            painter.drawText(QRectF(x - 24.0, rect.bottom() + 2.0, 48.0, 13.0), Qt.AlignmentFlag.AlignCenter,
-                             f"{value:+.0f}" if value else "0")
+        painter.drawText(QRectF(1.0, rect.bottom() + 2.0, 20.0, 12.0), Qt.AlignmentFlag.AlignLeft, f"-{span:.0f}")
+        painter.drawText(QRectF(zero - 16.0, rect.bottom() + 2.0, 32.0, 12.0), Qt.AlignmentFlag.AlignCenter, "0")
+        painter.drawText(QRectF(rect.right() - 21.0, rect.bottom() + 2.0, 20.0, 12.0), Qt.AlignmentFlag.AlignRight,
+                         f"+{span:.0f}")
 
 
 class InspectorPanel(QWidget):
@@ -211,46 +256,57 @@ class InspectorPanel(QWidget):
         self.profile: Profile | None = None
         self._layers: list[tuple[int, int]] = []
         self._midpoint = np.zeros(2)
+        self._html = ""
 
         self.lbl_title = QLabel(self)
         self.lbl_title.setStyleSheet("font-weight: 600;")
-        self.lbl_numbers = QLabel(self)
-        self.lbl_numbers.setTextFormat(Qt.TextFormat.RichText)
-        self.lbl_numbers.setWordWrap(True)
-        self.lbl_why = QLabel(self)
-        self.lbl_why.setWordWrap(True)
-        self.terms = QHBoxLayout()
-        self.term_buttons: dict[str, QPushButton] = {}
-        for key in self.TERMS:
-            button = QPushButton(self)
-            button.setFlat(True)
-            button.clicked.connect(lambda _checked=False, k=key: self.termRequested.emit(k))
-            self.term_buttons[key] = button
-            self.terms.addWidget(button)
-        self.terms.addStretch(1)
-        left = QVBoxLayout()
-        left.addWidget(self.lbl_title)
-        left.addWidget(self.lbl_numbers)
-        left.addWidget(self.lbl_why)
-        left.addLayout(self.terms)
-        left.addStretch(1)
+        # One text view instead of stacked labels: it wraps, it never clips, and on a very short dock it scrolls
+        # instead of eating the sentence that explains the number. The terms live in the text as links, so they cost
+        # no row of their own.
+        self.txt = QTextBrowser(self)
+        self.txt.setFrameShape(QFrame.Shape.NoFrame)
+        self.txt.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.txt.setMinimumHeight(64)
+        self.txt.setOpenExternalLinks(False)
+        self.txt.anchorClicked.connect(self._on_anchor)
+        left = QWidget(self)
+        left.setMinimumWidth(280)
+        left.setMaximumWidth(620)
+        layout_left = QVBoxLayout(left)
+        layout_left.setContentsMargins(0, 0, 0, 0)
+        layout_left.setSpacing(2)
+        layout_left.addWidget(self.lbl_title)
+        layout_left.addWidget(self.txt, 1)
 
         self.view = ProfileView(self)
         self.lbl_hist = QLabel(self)
+        self.lbl_hist.setWordWrap(True)
         self.histogram = EpeHistogram(self)
         self.btn_worst = QPushButton(self)
         self.btn_worst.clicked.connect(self.worstRequested.emit)
-        right = QVBoxLayout()
-        right.addWidget(self.lbl_hist)
-        right.addWidget(self.histogram, 1)
-        right.addWidget(self.btn_worst)
+        right = QWidget(self)
+        right.setMinimumWidth(160)
+        right.setMaximumWidth(230)
+        layout_right = QVBoxLayout(right)
+        layout_right.setContentsMargins(0, 0, 0, 0)
+        layout_right.setSpacing(2)
+        layout_right.addWidget(self.lbl_hist)
+        layout_right.addWidget(self.histogram, 1)
+        layout_right.addWidget(self.btn_worst)
 
         layout = QHBoxLayout(self)
-        layout.addLayout(left, 0)
-        layout.addWidget(self.view, 1)
-        layout.addLayout(right, 0)
-        self.setMinimumHeight(210)
+        layout.setContentsMargins(8, 6, 8, 6)
+        # The text needs width more than the plot does: a sentence wrapped into five lines is what got clipped before.
+        layout.addWidget(left, 2)
+        layout.addWidget(self.view, 3)
+        layout.addWidget(right, 0)
+        self.setMinimumHeight(140)
         self.retranslate()
+
+    def _on_anchor(self, url: QUrl) -> None:
+        """A link in the explanation: `term:epe` asks the window to open the glossary at that row."""
+        if url.scheme() == "term":
+            self.termRequested.emit(url.path())
 
     # ------------------------------------------------------------------ state
     def set_context(self, engine: PreviewEngine | None, frame: Frame | None, selected: int | None) -> None:
@@ -273,30 +329,38 @@ class InspectorPanel(QWidget):
         engine, frame, profile = self.engine, self.frame, self.profile
         if engine is None or frame is None:
             self.lbl_title.setText(tr("insp.title_none"))
-            self.lbl_numbers.setText("")
-            self.lbl_why.setText(tr("insp.empty"))
+            self._set_text(f"<div>{tr('insp.empty')}</div>")
             return
         rms = float(np.sqrt(np.mean(frame.epe ** 2))) if len(frame.epe) else 0.0
         worst = float(np.abs(frame.epe).max()) if len(frame.epe) else 0.0
         if profile is None or self.selected is None:
             self.lbl_title.setText(tr("insp.title_none"))
-            self.lbl_numbers.setText(tr("insp.summary").format(n=len(frame.epe), rms=rms, worst=worst))
-            self.lbl_why.setText(tr("insp.pick_hint"))
+            self._set_text(f"<div>{tr('insp.summary').format(n=len(frame.epe), rms=rms, worst=worst)}</div>"
+                           f"<div style='margin-top:4px'>{tr('insp.pick_hint')}</div>{self._terms_html()}")
             return
         i = self.selected
         epe = float(frame.epe[i])
-        length = float(engine.fl.lengths()[i])
         key = self._layers[i] if i < len(self._layers) else (0, 0)
-        midpoint = self._midpoint
-        rows = ((tr("insp.m_shift"), f"{float(engine.deltas[i]):+.1f} nm"),
-                (tr("insp.m_epe"), f"{epe:+.2f} nm"),
-                (tr("insp.m_pos"), f"{midpoint[0]:.0f}, {midpoint[1]:.0f} nm"),
-                (tr("insp.m_len"), f"{length:.0f} nm"),
-                (tr("insp.m_layer"), f"{key[0]}/{key[1]}"))
-        body = "".join(f"<tr><td style='padding-right:10px'>{k}</td><td><b>{v}</b></td></tr>" for k, v in rows)
+        facts = (f"{tr('insp.m_shift')} <b>{float(engine.deltas[i]):+.1f} nm</b> · "
+                 f"{tr('insp.m_epe')} <b>{epe:+.2f} nm</b><br>"
+                 f"{tr('insp.m_pos')} <b>{self._midpoint[0]:.0f}, {self._midpoint[1]:.0f} nm</b> · "
+                 f"{tr('insp.m_len')} <b>{float(engine.fl.lengths()[i]):.0f} nm</b> · "
+                 f"{tr('insp.m_layer')} <b>{key[0]}/{key[1]}</b>")
         self.lbl_title.setText(tr("insp.title").format(i=i))
-        self.lbl_numbers.setText(f"<table>{body}</table>")
-        self.lbl_why.setText(self._explain(profile, epe, engine.pm.tone))
+        self._set_text(f"<div>{facts}</div>"
+                       f"<div style='margin-top:5px'>{self._explain(profile, epe, engine.pm.tone)}</div>"
+                       f"{self._terms_html()}")
+
+    def _terms_html(self) -> str:
+        """The terms this panel uses, as links: one click opens the glossary at that row."""
+        links = " · ".join(f"<a href='term:{key}'>{tr(f'insp.term_{key}')}</a>" for key in self.TERMS)
+        return f"<div style='margin-top:4px'>{links}</div>"
+
+    def _set_text(self, html: str) -> None:
+        """Only touch the view when the text really changed, so a repaint does not reset the reader's scroll."""
+        if html != self._html:
+            self._html = html
+            self.txt.setHtml(html)
 
     def _explain(self, profile: Profile, epe: float, tone: str) -> str:
         """One sentence of cause and one of remedy, both read off the cut rather than looked up."""
@@ -318,10 +382,6 @@ class InspectorPanel(QWidget):
     def retranslate(self) -> None:
         self.lbl_hist.setText(tr("insp.hist"))
         self.btn_worst.setText(tr("insp.worst"))
-        for key, button in self.term_buttons.items():
-            button.setText(tr(f"insp.term_{key}"))
-            row = term_index(key)
-            button.setToolTip(GLOSSARY[row][1][language()] if row is not None else "")
         self._fill()
         self.view.update()
         self.histogram.update()
