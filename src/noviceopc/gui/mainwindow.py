@@ -68,7 +68,8 @@ class MainWindow(QMainWindow):
         self.case: Case | None = None
         self.polygons: dict[Layer, list[Polygon]] = {}     # every layer of the file, simulated or not
         self.visible: set[Layer] = set()
-        self.simulated: set[Layer] = set()
+        self.simulated: set[Layer] = set()      # target: the geometry that should print, and what EPE is measured on
+        self.assists: set[Layer] = set()        # SRAFs: part of the mask, never a target
         self.history = History()
         self._ghost_index: int | None = None
         self.canvas = PreviewCanvas(self)
@@ -332,15 +333,16 @@ class MainWindow(QMainWindow):
         node's own feature size. Off the GUI thread, like a case load."""
         if self.case is None or self.canvas.engine is None:
             return
-        case, target = self.case, self._target()
+        case, target, assists = self.case, self._target(), self._assists()
         recipe = node.recipe_for(case.recipe.tone, case.recipe.anchor_shape)
-        grid = Grid.from_bbox(bbox_of(target), node.pixel, recipe.margin_for(layout_extent(target)))
+        mask = target + assists
+        grid = Grid.from_bbox(bbox_of(mask), node.pixel, recipe.margin_for(layout_extent(mask)))
         if grid.nx * grid.ny > MAX_GRID_PIXELS:
             QMessageBox.warning(self, tr("param.node"),
                                 tr("msg.node_too_large").format(nx=grid.nx, ny=grid.ny, limit=MAX_GRID_PIXELS))
             self.params.show_node(node_matching(self._eng().imager))
             return
-        self.session.apply_node(node, case, target, self._quality(),
+        self.session.apply_node(node, case, target, assists, self._quality(),
                                 tr("status.applying_node").format(name=node.title[language()]))
 
     def _on_prepared(self, prepared: Prepared) -> None:
@@ -350,6 +352,8 @@ class MainWindow(QMainWindow):
             self.polygons = _by_layer(list(prepared.engine.target))
             self.visible = set(self.polygons)
             self.simulated = set(self.polygons)
+            self.assists = set()                # a fresh case has no assist layers: every layer is a target
+
         self.canvas.set_engine(prepared.engine)
         self.params.sync(prepared.engine)
         self._sync_layers()
@@ -385,27 +389,31 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ the layout and its layers
     def _target(self) -> list[Polygon]:
-        """What the engine prints: every polygon on a layer the user ticked for simulation."""
+        """What the engine prints, and what the EPE is measured against: the polygons on the target layers."""
         return [p for key in sorted(self.simulated) for p in self.polygons.get(key, [])]
 
+    def _assists(self) -> list[Polygon]:
+        """The SRAFs: rasterised into the same mask, never fragmented and never measured."""
+        return [p for key in sorted(self.assists) for p in self.polygons.get(key, [])]
+
     def _sync_window(self) -> None:
-        """Tell the process-window tab what to scan: what is on screen, on the simulated layers."""
-        self.process_window.set_inputs(self._recipe(), self._target())
+        """Tell the process-window tab what to scan: the target layers, printed with the assist layers in the mask."""
+        self.process_window.set_inputs(self._recipe(), self._target(), self._assists())
 
     def _sync_layers(self) -> None:
         """Push the layout, its visibility and its simulation set out to the canvas and the Layers tab."""
         self.canvas.set_layers(self.polygons, self.visible)
-        self.layers.set_layers(self.polygons, self.visible, self.simulated)
+        self.layers.set_layers(self.polygons, self.visible, self.simulated, self.assists)
 
     def _rebuild_target(self, title: str = "tab.layers") -> bool:
         """Re-fragment and re-render the engine from the simulated layers. False when the grid would be too large."""
-        eng, target = self._eng(), self._target()
-        grid = eng.pm.grid_for(target)
+        eng, target, assists = self._eng(), self._target(), self._assists()
+        grid = eng.pm.grid_for(target + assists)
         if grid.nx * grid.ny > MAX_GRID_PIXELS:
             QMessageBox.warning(self, tr(title),
                                 tr("msg.too_large").format(nx=grid.nx, ny=grid.ny, limit=MAX_GRID_PIXELS))
             return False
-        eng.set_target(target)
+        eng.set_target(target, assists)
         self.canvas.selected = None
         self.canvas.selectionChanged.emit(None)
         self.canvas.fit()
@@ -420,18 +428,19 @@ class MainWindow(QMainWindow):
         self.canvas.set_visible(self.visible)
 
     def on_simulation(self) -> None:
-        chosen = self.layers.simulated()
-        if not chosen:
+        """A layer was moved between target and assist (the panel keeps the two exclusive)."""
+        target, assists = self.layers.simulated(), self.layers.assists()
+        if not target:
             # Nothing to print, and the engine cannot be built for an empty target. Say so in the status bar rather
             # than in a dialog: the checkbox the user just clicked snaps back, which is its own explanation.
-            self.statusBar().showMessage(tr("msg.no_layer"), 5000)
-            self.layers.set_layers(self.polygons, self.visible, self.simulated)
+            self.statusBar().showMessage(tr("msg.no_target"), 5000)
+            self._sync_layers()
             return
-        previous = self.simulated
-        self.simulated = chosen
+        previous = (self.simulated, self.assists)
+        self.simulated, self.assists = target, assists
         if not self._rebuild_target():
-            self.simulated = previous
-            self.layers.set_layers(self.polygons, self.visible, self.simulated)
+            self.simulated, self.assists = previous
+            self._sync_layers()
 
     def _on_rectangle_drawn(self, x0: float, y0: float, x1: float, y1: float) -> None:
         """The draw tool: the new polygon lands on the first simulated layer, which is what the user is looking at."""
@@ -447,6 +456,7 @@ class MainWindow(QMainWindow):
         self.polygons = _by_layer(polys)
         self.visible = set(self.polygons)
         self.simulated = {max(self.polygons, key=lambda k: (len(self.polygons[k]), -k[0], -k[1]))}
+        self.assists = set()
         return self._rebuild_target("action.open_gds")
 
     def on_node_chosen(self, key: str) -> None:

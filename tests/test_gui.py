@@ -522,3 +522,58 @@ def test_clicking_a_scanned_point_prints_the_canvas_at_that_defocus(win):
                                      Qt.NoModifier))
     assert win.params.sp_defocus.value() == pytest.approx(defocus)
     assert win.canvas.engine.imager.defocus_nm == pytest.approx(defocus)
+
+
+# ------------------------------------------------------------------------------------------------ assist layers
+def test_a_second_layer_can_be_an_assist_instead_of_a_target(win, tmp_path, monkeypatch):
+    """A SRAF layer joins the mask and leaves the target alone: same fragments, same EPE count, more chrome."""
+    path = _write_gds(tmp_path / "two.gds", [(1, 0, 4), (2, 0, 2)])
+    _open(win, monkeypatch, path)
+    eng = win.canvas.engine
+    n_frags, n_target = len(eng.fl.frags), len(eng.target)
+    n_mask = len(win.canvas.frame.mask)
+
+    _tick(win, (2, 0), 5, True)                                 # the Assist column
+
+    assert win.assists == {(2, 0)} and win.simulated == {(1, 0)}
+    assert len(eng.fl.frags) == n_frags                          # no fragments on an assist
+    assert len(eng.target) == n_target                           # and it is not a target
+    assert len(win.canvas.frame.mask) == n_mask + 2              # but it is in the mask
+    assert len(win.canvas.frame.epe) == n_frags                  # EPE is measured on the target only
+    assert win.process_window.assists                            # the window scans with the bars in the mask
+    assert win.canvas.grab().width() > 0
+
+
+def test_ticking_a_layer_as_target_clears_its_assist_tick(win, tmp_path, monkeypatch):
+    path = _write_gds(tmp_path / "two.gds", [(1, 0, 4), (2, 0, 2)])
+    _open(win, monkeypatch, path)
+    _tick(win, (2, 0), 5, True)
+    assert win.assists == {(2, 0)}
+
+    _tick(win, (2, 0), 4, True)                                  # back to Target
+
+    assert win.simulated == {(1, 0), (2, 0)} and win.assists == set()
+    assert win.layers.assists() == set()                         # the panel cleared the sibling cell
+    assert sorted({p.key for p in win.canvas.engine.target}) == [(1, 0), (2, 0)]
+
+
+def test_an_assist_layer_cannot_be_the_only_layer(win, tmp_path, monkeypatch):
+    """Assist-only means nothing to print: the engine cannot be built, so the tick snaps back."""
+    path = _write_gds(tmp_path / "one.gds", [(7, 3, 3)])
+    _open(win, monkeypatch, path)
+    _tick(win, (7, 3), 5, True)
+
+    assert win.simulated == {(7, 3)} and win.assists == set()
+    assert win.layers.simulated() == {(7, 3)} and win.layers.assists() == set()
+    assert "目标" in win.statusBar().currentMessage()
+
+
+def test_opening_a_layout_drops_earlier_assist_layers(win, tmp_path, monkeypatch):
+    path = _write_gds(tmp_path / "two.gds", [(1, 0, 4), (2, 0, 2)])
+    _open(win, monkeypatch, path)
+    _tick(win, (2, 0), 5, True)
+    assert win.assists
+
+    _open(win, monkeypatch, _write_gds(tmp_path / "other.gds", [(4, 0, 2)]))
+
+    assert win.assists == set() and not win.canvas.engine.assists

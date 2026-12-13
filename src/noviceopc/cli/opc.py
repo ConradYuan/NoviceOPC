@@ -10,13 +10,14 @@ import json
 import sys
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from ..kernel.opc.common import OPCOptions, OPCResult, ProcessModel
+from ..kernel.geometry import Polygon
+from ..kernel.opc.common import OPCOptions, OPCResult, ProcessModel, SRAFOptions
 from ..kernel.opc.engine import correct
 from ..process.layout_io import write_polygons
-from .common import Layout, Usage, add_inputs, add_process, derive_output, jsonable, load, source_text
+from .common import Layout, Usage, add_inputs, add_process, derive_output, jsonable, load, parse_layer, source_text
 
 STAGES = ("rule", "model", "inverse")
 
@@ -28,6 +29,16 @@ def _positive_int(text: str) -> int:
         raise argparse.ArgumentTypeError(f"bad count {text!r}; expected a positive integer") from exc
     if value < 1:
         raise argparse.ArgumentTypeError(f"bad count {text!r}; expected a positive integer")
+    return value
+
+
+def _positive_float(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"bad length {text!r}; expected a positive number of nm") from exc
+    if not value > 0.0:
+        raise argparse.ArgumentTypeError(f"bad length {text!r}; expected a positive number of nm")
     return value
 
 
@@ -55,6 +66,15 @@ def _parser() -> argparse.ArgumentParser:
                     help="rule stage: bias (nm) applied where the free space in front of an edge is SPACE nm; "
                          "repeatable, interpolated between the points")
     ap.add_argument("--sraf", action="store_true", help="place assist features before the main stage and keep them")
+    ap.add_argument("--sraf-layer", metavar="L[:D]", type=parse_layer,
+                    help="layer (and datatype) for the assist bars; default is the target's own, which makes them "
+                         "indistinguishable from it after writing")
+    ap.add_argument("--sraf-width", metavar="NM", type=_positive_float,
+                    help="assist bar width before the printability check (kernel default 40 nm)")
+    ap.add_argument("--sraf-distance", metavar="NM", type=_positive_float,
+                    help="gap from the edge to the near side of the first bar (kernel default 150 nm)")
+    ap.add_argument("--sraf-max-bars", metavar="N", type=_positive_int,
+                    help="bars placed per edge, at most (kernel default 2)")
     ap.add_argument("--max-iter", type=_positive_int, metavar="N",
                     help="iteration cap for the model stage (default: 20)")
     ap.add_argument("--out", metavar="PATH", help="write the corrected mask here (default: <input>_opc.gds)")
@@ -73,6 +93,35 @@ class _Run:
     result: OPCResult
     out_path: Path
     seconds: float
+    assists: list[Polygon]                 # the bars as written: retinted to --sraf-layer when one was given
+    sraf: SRAFOptions                      # the settings actually used, so the report states the defaults
+
+
+def _bar_geometry(polys: Sequence[Polygon]) -> list[dict[str, object]]:
+    """One record per assist bar: its box, its width (short side) and length (long side), and the layer it went to.
+
+    Without this the report only says "4 assists" and there is no way to review what was placed or check it against a
+    mask rule afterwards."""
+    out: list[dict[str, object]] = []
+    for p in polys:
+        x0, y0, x1, y1 = p.bbox
+        w, h = x1 - x0, y1 - y0
+        out.append({"bbox": [x0, y0, x1, y1], "width_nm": min(w, h), "length_nm": max(w, h),
+                    "layer": p.layer, "datatype": p.datatype})
+    return out
+
+
+def _sraf_report(run: _Run) -> dict[str, object]:
+    sr = run.sraf
+    return {
+        "enabled": bool(run.args.sraf),
+        "settings": {"width_nm": sr.width, "distance_nm": sr.distance, "pitch_nm": sr.pitch,
+                     "max_bars": sr.max_bars, "min_space_nm": sr.min_space, "clearance_nm": sr.clearance,
+                     "inset_nm": sr.inset, "min_edge_nm": sr.min_edge, "min_width_nm": sr.min_width,
+                     "check_print": sr.check_print},
+        "placed": len(run.assists),
+        "bars": _bar_geometry(run.assists),
+    }
 
 
 def _report(run: _Run) -> dict[str, object]:
@@ -98,11 +147,11 @@ def _report(run: _Run) -> dict[str, object]:
         },
         "opc": {
             "stage": result.stage_used,
-            "sraf": bool(run.args.sraf),
+            "sraf": _sraf_report(run),
             "iterations": len(result.log),
             "seconds": run.seconds,
             "polygons": len(result.polygons),
-            "assists": len(result.srafs),
+            "assists": len(run.assists),
             "epe_before_nm": result.epe_before,
             "epe_after_nm": result.epe_after,
             "mrc": result.mrc,
@@ -118,7 +167,10 @@ def _print_summary(run: _Run) -> None:
     grid = model.grid_for(layout.target)
     optics = recipe.optics
     before, after = result.epe_before, result.epe_after
-    assists = f", {len(result.srafs)} assist" if result.srafs else ""
+    assists = ""
+    if run.assists:
+        key = run.assists[0].key
+        assists = f", {len(run.assists)} assist on layer {key[0]}:{key[1]}"
     where = f"{', '.join(layout.labels)}, " if layout.labels else ""
     print(f"input     {layout.source}  ({where}{len(layout.target)} polygon(s))")
     print(f"process   {optics.wavelength:g} nm, NA {optics.na:g}"
@@ -154,6 +206,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     options = OPCOptions(stages=("sraf", args.stage) if args.sraf else (args.stage,))
+    sraf_flags = (args.sraf_layer, args.sraf_width, args.sraf_distance, args.sraf_max_bars)
+    if not args.sraf and any(flag is not None for flag in sraf_flags):
+        print("note: the --sraf-* options only matter with --sraf; ignored", file=sys.stderr)
+    if args.sraf:
+        if args.sraf_width is not None:
+            options.sraf.width = args.sraf_width
+        if args.sraf_distance is not None:
+            options.sraf.distance = args.sraf_distance
+        if args.sraf_max_bars is not None:
+            options.sraf.max_bars = args.sraf_max_bars
+        if args.sraf_layer is not None:
+            options.sraf.layer_datatype = args.sraf_layer[1]    # the kernel can only move the datatype itself
     if args.max_iter is not None:
         options.model.max_iter = args.max_iter
     if args.bias:
@@ -175,14 +239,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     seconds = time.perf_counter() - started
 
+    # The kernel only changes the datatype of a bar; anything else the user asked for is a relabel of the finished
+    # rectangles, done here so the command line keeps its promise.
+    assists = list(result.srafs)
+    if args.sraf_layer is not None:
+        assists = [replace(p, layer=args.sraf_layer[0], datatype=args.sraf_layer[1]) for p in assists]
+
     out_path = Path(args.out) if args.out else derive_output(args, "_opc")
     try:
-        write_polygons(out_path, result.mask)
+        write_polygons(out_path, list(result.polygons) + assists)
     except OSError as exc:
         print(f"{out_path}: {exc}", file=sys.stderr)
         return 2
 
-    run = _Run(args, layout, result, out_path, seconds)
+    run = _Run(args, layout, result, out_path, seconds, assists, options.sraf)
     if args.report:
         report = jsonable(_report(run))
         try:

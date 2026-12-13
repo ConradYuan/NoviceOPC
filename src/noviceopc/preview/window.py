@@ -231,12 +231,17 @@ def default_probe(target: Sequence[Polygon]) -> Probe:
 
 
 # ------------------------------------------------------------------------------------ the scan
-def _prepare(recipe: Recipe, target: Sequence[Polygon], quality: Quality) -> tuple[Grid, np.ndarray]:
-    """The grid and the mask transmission -- both independent of defocus and dose, so computed once."""
+def _prepare(recipe: Recipe, target: Sequence[Polygon], quality: Quality,
+             assists: Sequence[Polygon] = ()) -> tuple[Grid, np.ndarray]:
+    """The grid and the mask transmission -- both independent of defocus and dose, so computed once.
+
+    `assists` are rasterised together with the target: the window asks how the process holds the main feature, and the
+    assist bars are part of the mask that does the holding."""
+    mask = list(target) + list(assists)
     model = ProcessModel(recipe.imager(), ConstantThreshold(recipe.threshold()), recipe.tone, recipe.pixel,
-                         recipe.margin_for(layout_extent(target)))
-    grid = model.grid_for(target)
-    return grid, transmission_from_polygons(target, grid, recipe.tone, supersample=quality.supersample)
+                         recipe.margin_for(layout_extent(mask)))
+    grid = model.grid_for(mask)
+    return grid, transmission_from_polygons(mask, grid, recipe.tone, supersample=quality.supersample)
 
 
 def _aerial(recipe: Recipe, tmap: np.ndarray, grid: Grid, defocus_nm: float, quality: Quality) -> np.ndarray:
@@ -248,12 +253,13 @@ def _aerial(recipe: Recipe, tmap: np.ndarray, grid: Grid, defocus_nm: float, qua
 
 def scan(recipe: Recipe, target: Sequence[Polygon], doses: Iterable[float] = DEFAULT_DOSES,
          defocuses: Iterable[float] = DEFAULT_DEFOCUS, probe: Probe | None = None,
-         quality: Quality = STANDARD, tol_pct: float = 10.0) -> Scan:
+         quality: Quality = STANDARD, tol_pct: float = 10.0, assists: Sequence[Polygon] = ()) -> Scan:
     """Measure the printed CD over the dose x defocus grid.
 
     The resist threshold is the anchored one, so a dose of 1.0 is exactly the process the rest of the tool uses. The
     CD spec is centered on the printed CD at nominal dose and focus, not on the drawn width: that is the number the
-    process actually holds."""
+    process actually holds. `assists` are part of the mask but never part of the target, so they cannot move the probe
+    or the drawn width."""
     target = list(target)
     if not target:
         raise ValueError("nothing to scan")
@@ -263,7 +269,7 @@ def scan(recipe: Recipe, target: Sequence[Polygon], doses: Iterable[float] = DEF
     if not doses or not defocuses:
         raise ValueError("empty dose or defocus list")
     threshold = recipe.threshold()
-    grid, tmap = _prepare(recipe, target, quality)
+    grid, tmap = _prepare(recipe, target, quality, assists)
 
     drawn = drawn_cd(target, probe)
     # A defocused image bridges its neighbours; a span wider than twice the drawn feature is that bridge, not a CD.
@@ -285,11 +291,12 @@ def scan(recipe: Recipe, target: Sequence[Polygon], doses: Iterable[float] = DEF
 
 
 def mef(recipe: Recipe, target: Sequence[Polygon], probe: Probe | None = None, quality: Quality = STANDARD,
-        delta_nm: float | None = None) -> float | None:
+        delta_nm: float | None = None, assists: Sequence[Polygon] = ()) -> float | None:
     """Mask error enhancement factor: d(printed CD) / d(drawn CD), from a +-delta bias of the drawn layout.
 
     Measured on the layout as drawn at nominal dose and focus; a bias of `delta` is applied with a geometric offset,
-    so the denominator is the actual change in drawn width (2 * delta)."""
+    so the denominator is the actual change in drawn width (2 * delta). The assist bars stay where they are: they are
+    not what the bias moves."""
     target = list(target)
     if not target:
         return None
@@ -298,11 +305,11 @@ def mef(recipe: Recipe, target: Sequence[Polygon], probe: Probe | None = None, q
     if drawn is None:
         return None
     delta = delta_nm if delta_nm is not None else max(1.0, 0.05 * drawn)
-    grid, _ = _prepare(recipe, target, quality)
+    grid, _ = _prepare(recipe, target, quality, assists)
     threshold = recipe.threshold()
     cds = []
     for sign in (+1.0, -1.0):
-        biased = offset(target, sign * delta)
+        biased = offset(target, sign * delta) + list(assists)
         tmap = transmission_from_polygons(biased, grid, recipe.tone, supersample=quality.supersample)
         cds.append(cd_along(_aerial(recipe, tmap, grid, 0.0, quality), threshold, grid, probe, recipe.tone,
                             max_cd=2.0 * drawn + 4.0 * delta, min_nils=MIN_NILS))

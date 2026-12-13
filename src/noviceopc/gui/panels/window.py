@@ -345,6 +345,7 @@ class WindowPanel(QWidget):
         super().__init__(parent)
         self.recipe: Recipe | None = None
         self.target: list[Polygon] = []
+        self.assists: list[Polygon] = []
         self.scan: Scan | None = None
         self.mef: float | None = None
         self._task: Task | None = None
@@ -407,9 +408,12 @@ class WindowPanel(QWidget):
     def busy(self) -> bool:
         return self._task is not None
 
-    def set_inputs(self, recipe: Recipe | None, target: Sequence[Polygon]) -> None:
+    def set_inputs(self, recipe: Recipe | None, target: Sequence[Polygon],
+                   assists: Sequence[Polygon] = ()) -> None:
+        """What to scan: the target, and the assist bars that sit in the mask around it."""
         self.recipe = recipe
         self.target = list(target)
+        self.assists = list(assists)
         self.btn_scan.setEnabled(recipe is not None and bool(self.target) and not self.busy)
 
     def set_interactive(self, on: bool) -> None:
@@ -427,12 +431,12 @@ class WindowPanel(QWidget):
     def run_scan(self) -> None:
         if self.busy or self.recipe is None or not self.target:
             return
-        recipe, target = self.recipe, list(self.target)
+        recipe, target, assists = self.recipe, list(self.target), list(self.assists)
         doses, defocus = self.ranges()
         quality, tol = TIERS[self.cmb_quality.currentData()], self.sp_tol.value()
         self.btn_scan.setEnabled(False)
         self.lbl_status.setText(tr("win.running"))
-        self._task = submit(lambda: _run(recipe, target, doses, defocus, quality, tol), self._on_done)
+        self._task = submit(lambda: _run(recipe, target, doses, defocus, quality, tol, assists), self._on_done)
 
     def _on_done(self, result: tuple[Scan, float | None] | None, error: Exception | None) -> None:
         self._task = None
@@ -480,8 +484,8 @@ class WindowPanel(QWidget):
 
 
 def _run(recipe: Recipe, target: Sequence[Polygon], doses: Sequence[float], defocus: Sequence[float],
-         quality, tol: float) -> tuple[Scan, float | None]:
-    """Worker side: the scan, then MEEF at the same probe (two extra renders)."""
-    result = scan(recipe, target, doses=doses, defocuses=defocus, quality=quality, tol_pct=tol)
+         quality, tol: float, assists: Sequence[Polygon] = ()) -> tuple[Scan, float | None]:
+    """Worker side: the scan, then MEEF at the same probe (two extra renders). The assists are in the mask for both."""
+    result = scan(recipe, target, doses=doses, defocuses=defocus, quality=quality, tol_pct=tol, assists=assists)
     delta = 0.05 * result.drawn_cd_nm if result.drawn_cd_nm else None
-    return result, mef(recipe, target, probe=result.probe, quality=quality, delta_nm=delta)
+    return result, mef(recipe, target, probe=result.probe, quality=quality, delta_nm=delta, assists=assists)

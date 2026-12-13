@@ -10,7 +10,7 @@ import pytest
 
 from noviceopc.cli import main
 from noviceopc.kernel.geometry import rectangle
-from noviceopc.process.layout_io import read_polygons, write_polygons
+from noviceopc.process.layout_io import layers_of, read_polygons, write_polygons
 
 
 def _layout(path, layers=(1,)):
@@ -87,3 +87,46 @@ def test_max_iter_must_be_a_positive_count(capsys):
         main(["opc", "--case", "isolated_line", "--max-iter", "0"])
     assert exc.value.code == 2
     assert "positive integer" in capsys.readouterr().err
+
+
+def test_sraf_bars_can_be_moved_to_their_own_layer_and_are_reported_one_by_one(tmp_path):
+    out, report = tmp_path / "mask.gds", tmp_path / "report.json"
+    code = main(["opc", "--case", "isolated_line", "--stage", "rule", "--sraf", "--sraf-layer", "5:2",
+                 "--sraf-width", "36", "--sraf-max-bars", "2", "--out", str(out), "--report", str(report), "-q"])
+    assert code == 0
+
+    layers = layers_of(read_polygons(out))
+    assert set(layers) == {(1, 0), (5, 2)}                  # the bars are separable after writing, at last
+
+    data = json.loads(report.read_text(encoding="utf-8"))
+    sraf = data["opc"]["sraf"]
+    assert sraf["enabled"] is True
+    assert sraf["placed"] == len(layers[(5, 2)]) > 0
+    assert sraf["placed"] == data["opc"]["assists"]
+    assert sraf["settings"]["width_nm"] == 36.0 and sraf["settings"]["max_bars"] == 2
+    assert sraf["settings"]["distance_nm"] == 150.0          # the kernel default is stated, not implied
+    for bar in sraf["bars"]:
+        assert (bar["layer"], bar["datatype"]) == (5, 2)
+        assert 0.0 < bar["width_nm"] <= 36.0                 # the printability check only ever narrows
+        assert bar["length_nm"] > bar["width_nm"]
+        x0, y0, x1, y1 = bar["bbox"]
+        assert bar["width_nm"] == min(x1 - x0, y1 - y0)
+
+
+def test_sraf_options_without_sraf_do_nothing_and_say_so(tmp_path, capsys):
+    out = tmp_path / "mask.gds"
+    code = main(["opc", "--case", "isolated_line", "--stage", "rule", "--sraf-width", "36", "--out", str(out), "-q"])
+    assert code == 0
+    assert "only matter with --sraf" in capsys.readouterr().err
+    assert set(layers_of(read_polygons(out))) == {(1, 0)}    # no bars, and nothing moved to another layer
+
+
+def test_the_report_states_the_sraf_settings_it_actually_used(tmp_path):
+    """Without --sraf the section still exists: a reader should not have to infer "no assists" from a missing key."""
+    out, report = tmp_path / "mask.gds", tmp_path / "report.json"
+    assert main(["opc", "--case", "isolated_line", "--stage", "rule", "--out", str(out),
+                 "--report", str(report), "-q"]) == 0
+    data = json.loads(report.read_text(encoding="utf-8"))
+    sraf = data["opc"]["sraf"]
+    assert sraf["enabled"] is False and sraf["placed"] == 0 and sraf["bars"] == []
+    assert sraf["settings"]["width_nm"] == 40.0             # still says which defaults would have been used

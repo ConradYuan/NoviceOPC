@@ -214,6 +214,11 @@ class PreviewCanvas(QWidget):
             p.drawPath(self._path(self.ghost))
             p.setPen(GHOST_COLOR)
             p.drawText(QPointF(10.0, 18.0), tr("canvas.ghost"))
+        if eng.assists:
+            # The bars are part of the mask, so they are drawn as the mask; this only says how many of those shapes
+            # are not something the user can drag or measure.
+            p.setPen(QColor(255, 200, 120))
+            p.drawText(QPointF(10.0, self.height() - 10.0), tr("canvas.assists").format(n=len(eng.assists)))
         if self._draw_start is not None and self._draw_now is not None:
             a, b = self.view.to_screen(self._draw_start), self.view.to_screen(self._draw_now)
             p.setPen(QPen(QColor(255, 255, 255), 1.2, Qt.PenStyle.DashLine))

@@ -81,19 +81,24 @@ ZH: dict[str, str] = {
     "src.quasar": "四极",
     "case.load": "载入案例",
     "case.list": "教学案例",
-    "layer.hint": "「显示」只影响画布；「模拟」的每一层都会光栅化进同一张掩模，空中像、印制轮廓和 EPE 是合在一起算的。",
+    "layer.hint": "「显示」只影响画布。「目标」的层要被印出来，EPE 对它们量；「辅助」的层是 SRAF——只进掩模，"
+                  "不碎片化、不量 EPE。同一层只能二选一。",
     "layer.col.layer": "层",
     "layer.col.datatype": "数据类型",
     "layer.col.polygons": "多边形",
     "layer.col.visible": "显示",
-    "layer.col.simulate": "模拟",
+    "layer.col.target": "目标",
+    "layer.col.assist": "辅助",
+    "layer.col.target_hint": "这一层是要印出来的图形：被切成碎片、可以拖边，EPE 也对着它量。",
+    "layer.col.assist_hint": "这一层是辅助图形（SRAF）：只进掩模改变空中像，本身不该印出来，不参与碎片与 EPE。",
     "layer.results": "结果层（同一份计算的三个产物）",
     "layer.target": "目标图形",
     "layer.mask": "修正后掩模",
     "layer.contour": "印制轮廓",
-    "layer.results_hint": "目标 → 加碎片位移得到掩模 → 掩模印出轮廓。开关只影响显示，不改结果；"
+    "layer.results_hint": "目标 → 加碎片位移、再叠上辅助图形，得到掩模 → 掩模印出轮廓。开关只影响显示，不改结果；"
                           "关掉掩模后碎片也选不中。",
     "msg.no_layer": "至少要保留一层参与模拟。",
+    "msg.no_target": "至少要保留一层作为目标图形：辅助层只进掩模，不能单独仿真。",
     "guide.prev": "上一步",
     "guide.next": "下一步",
     "guide.do": "执行这一步",
@@ -125,6 +130,7 @@ ZH: dict[str, str] = {
     "canvas.aerial": "空中像",
     "canvas.empty": "正在计算…",
     "canvas.ghost": "虚线 = 对比基准掩模",
+    "canvas.assists": "掩模含 {n} 根辅助图形（只进掩模，不参与 EPE）",
     "msg.defocus_applied": "已切到离焦 {defocus:+.0f} nm（该扫描点剂量 {dose:.2f}；画布按名义剂量显示）",
     "hist.hint": "每完成一次修正（拖边、微调、自动修正、重置）记一步。可以回到任何一步，"
                  "也可以把某一步的掩模用虚线叠在画布上做前后对比。",
@@ -262,20 +268,29 @@ EN: dict[str, str] = {
     "src.quasar": "Quasar",
     "case.load": "Load case",
     "case.list": "Teaching cases",
-    "layer.hint": "Visible only affects the canvas. Every layer ticked under Simulate is rasterised into the same "
-                  "mask, so the aerial image, the printed contour and the EPE are computed for all of them together.",
+    "layer.hint": "Visible only affects the canvas. A Target layer is geometry that should print, and the EPE is "
+                  "measured on it; an Assist layer is a SRAF -- part of the mask, never fragmented, never measured. "
+                  "A layer is one or the other.",
     "layer.col.layer": "Layer",
     "layer.col.datatype": "Datatype",
     "layer.col.polygons": "Polygons",
     "layer.col.visible": "Visible",
-    "layer.col.simulate": "Simulate",
+    "layer.col.target": "Target",
+    "layer.col.assist": "Assist",
+    "layer.col.target_hint": "This layer is geometry that should print: it is fragmented, its edges can be dragged, "
+                             "and the EPE is measured against it.",
+    "layer.col.assist_hint": "This layer holds assist bars (SRAFs): they go into the mask and change the aerial image, "
+                             "but nothing should print there, so they have no fragments and no EPE.",
     "layer.results": "Result layers (one simulation, three products)",
     "layer.target": "Target",
     "layer.mask": "Corrected mask",
     "layer.contour": "Printed contour",
-    "layer.results_hint": "Target, plus the fragment shifts, gives the mask; the mask prints the contour. The switches "
-                          "only change the view, never the result; with the mask off the fragments cannot be picked.",
+    "layer.results_hint": "Target, plus the fragment shifts and the assist bars, gives the mask; the mask prints the "
+                          "contour. The switches only change the view, never the result; with the mask off the "
+                          "fragments cannot be picked.",
     "msg.no_layer": "At least one layer has to stay in the simulation.",
+    "msg.no_target": "At least one layer has to stay a target: an assist layer is only in the mask and cannot be "
+                     "simulated on its own.",
     "guide.prev": "Previous",
     "guide.next": "Next",
     "guide.do": "Do this step",
@@ -308,6 +323,7 @@ EN: dict[str, str] = {
     "canvas.aerial": "Aerial image",
     "canvas.empty": "Computing…",
     "canvas.ghost": "dashed = reference mask",
+    "canvas.assists": "the mask holds {n} assist bar(s): in the mask, not in the EPE",
     "msg.defocus_applied": "Switched to defocus {defocus:+.0f} nm (that point was scanned at dose {dose:.2f}; the "
                            "canvas shows the nominal dose)",
     "hist.hint": "Every finished correction (a drag, a nudge, an auto step, a reset) is one step. Go back to any of "

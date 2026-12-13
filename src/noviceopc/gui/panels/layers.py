@@ -1,10 +1,13 @@
-"""The Layers tab: which layers of the layout are drawn, and which of them the simulation prints.
+"""The Layers tab: which layers of the layout are drawn, and what each one is to the simulation.
 
-Two independent switches per layout layer, the way a mask viewer works:
+Three switches per layout layer, the way a mask viewer works:
 
 * **visible** -- purely a view setting. A hidden layer is not drawn, and its fragments cannot be picked or dragged.
-* **simulate** -- a process setting. Every layer ticked here is rasterised into the same mask, so the aerial image, the
-  printed contour and the EPE are computed for all of them together.
+* **target** -- a process setting. Every layer ticked here is geometry that should print: it is fragmented, it drives
+  the drag handles, and the EPE is measured against it.
+* **assist** -- the other process setting, exclusive with target. Assist layers (SRAFs) are rasterised into the same
+  mask and change the aerial image, but nothing is expected to print there: no fragments, no EPE. A layer is one or
+  the other, never both, because "should print" and "must not print" cannot both be true.
 
 Below the table sits the second group: the three things one simulation produces, each shown or hidden on its own.
 Target and mask are outlines of the same geometry -- the mask is the target after the fragment shifts -- and the contour
@@ -30,16 +33,17 @@ from ...kernel.geometry import Polygon
 from ..i18n import tr
 
 Layer = tuple[int, int]
-COLUMNS = ("layer", "datatype", "polygons", "visible", "simulate")
-_SIMULATE = 4
+COLUMNS = ("layer", "datatype", "polygons", "visible", "target", "assist")
 _VISIBLE = 3
+_SIMULATE = 4
+_ASSIST = 5
 
 
 class LayersPanel(QWidget):
     """One row per (layer, datatype). Reports edits; it never touches the engine itself."""
 
     visibilityChanged = Signal()
-    simulationChanged = Signal()
+    simulationChanged = Signal()          # the target / assist split changed; both sets have to be read again
     resultLayersChanged = Signal(bool, bool, bool)      # (target, mask, contour) drawn
 
     def __init__(self, parent: QWidget | None = None):
@@ -75,13 +79,15 @@ class LayersPanel(QWidget):
         self._keys: list[Layer] = []
 
     # ------------------------------------------------------------------ state
-    def set_layers(self, layers: dict[Layer, list[Polygon]], visible: set[Layer], simulated: set[Layer]) -> None:
+    def set_layers(self, layers: dict[Layer, list[Polygon]], visible: set[Layer], simulated: set[Layer],
+                   assists: set[Layer] | None = None) -> None:
         """Rebuild the table for a new layout. Emits nothing: the caller is the one changing things."""
+        assists = assists or set()
         self._keys = sorted(layers)
         self.table.blockSignals(True)
         self.table.setRowCount(len(self._keys))
         for row, key in enumerate(self._keys):
-            self._fill(row, key, len(layers[key]), key in visible, key in simulated)
+            self._fill(row, key, len(layers[key]), key in visible, key in simulated, key in assists)
         self.table.blockSignals(False)
 
     def visible(self) -> set[Layer]:
@@ -90,12 +96,15 @@ class LayersPanel(QWidget):
     def simulated(self) -> set[Layer]:
         return {key for row, key in enumerate(self._keys) if self._checked(row, _SIMULATE)}
 
-    def _fill(self, row: int, key: Layer, count: int, visible: bool, simulated: bool) -> None:
+    def assists(self) -> set[Layer]:
+        return {key for row, key in enumerate(self._keys) if self._checked(row, _ASSIST)}
+
+    def _fill(self, row: int, key: Layer, count: int, visible: bool, simulated: bool, assist: bool) -> None:
         for column, text in ((0, str(key[0])), (1, str(key[1])), (2, str(count))):
             item = QTableWidgetItem(text)
             item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self.table.setItem(row, column, item)
-        for column, on in ((_VISIBLE, visible), (_SIMULATE, simulated)):
+        for column, on in ((_VISIBLE, visible), (_SIMULATE, simulated), (_ASSIST, assist)):
             item = QTableWidgetItem()
             item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
@@ -117,15 +126,28 @@ class LayersPanel(QWidget):
         self.resultLayersChanged.emit(*self.result_layers())
 
     def _on_item(self, item: QTableWidgetItem) -> None:
-        if item.column() == _SIMULATE:
+        column = item.column()
+        if column in (_SIMULATE, _ASSIST):
+            # A layer is a target or an assist, never both: ticking one clears the other in the same row. The window
+            # still has the last word (it refuses to leave zero target layers) and repaints the table if it disagrees.
+            if item.checkState() == Qt.CheckState.Checked:
+                sibling = self.table.item(item.row(), _ASSIST if column == _SIMULATE else _SIMULATE)
+                if sibling is not None:
+                    self.table.blockSignals(True)
+                    sibling.setCheckState(Qt.CheckState.Unchecked)
+                    self.table.blockSignals(False)
             self.simulationChanged.emit()
-        elif item.column() == _VISIBLE:
+        elif column == _VISIBLE:
             self.visibilityChanged.emit()
 
     # ------------------------------------------------------------------ text
     def retranslate(self) -> None:
         self.lbl_hint.setText(tr("layer.hint"))
         self.table.setHorizontalHeaderLabels([tr(f"layer.col.{name}") for name in COLUMNS])
+        for column, column_key in ((_SIMULATE, "target"), (_ASSIST, "assist")):
+            header = self.table.horizontalHeaderItem(column)
+            if header is not None:
+                header.setToolTip(tr(f"layer.col.{column_key}_hint"))
         self.grp_results.setTitle(tr("layer.results"))
         self.chk_target.setText(tr("layer.target"))
         self.chk_mask.setText(tr("layer.mask"))

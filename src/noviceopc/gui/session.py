@@ -32,8 +32,9 @@ def _build_case(case: Case, quality: Quality) -> Prepared:
     return Prepared(engine, case=case)
 
 
-def _build_node(node: Node, case: Case, target: list[Polygon], quality: Quality) -> Prepared:
-    engine = engine_for(target, node.recipe_for(case.recipe.tone, case.recipe.anchor_shape), quality)
+def _build_node(node: Node, case: Case, target: list[Polygon], assists: list[Polygon],
+                quality: Quality) -> Prepared:
+    engine = engine_for(target, node.recipe_for(case.recipe.tone, case.recipe.anchor_shape), quality, assists)
     engine.render()
     return Prepared(engine, node=node)
 
@@ -66,8 +67,9 @@ class Session(QObject):
     def load_case(self, case: Case, quality: Quality, what: str) -> None:
         self._start(what, lambda: _build_case(case, quality))
 
-    def apply_node(self, node: Node, case: Case, target: list[Polygon], quality: Quality, what: str) -> None:
-        self._start(what, lambda: _build_node(node, case, target, quality))
+    def apply_node(self, node: Node, case: Case, target: list[Polygon], assists: list[Polygon], quality: Quality,
+                   what: str) -> None:
+        self._start(what, lambda: _build_node(node, case, target, assists, quality))
 
     def prewarm(self, recipes: Sequence[Recipe]) -> None:
         """Anchor every recipe the user has not opened yet, so the next switch costs a first render, not 0.4-4 s."""

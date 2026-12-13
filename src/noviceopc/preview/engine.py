@@ -42,17 +42,22 @@ def _tone_transmissions(tone: str) -> tuple[float, float]:
 
 
 class PreviewEngine:
-    """Drag-edge preview: fragment deltas in, aerial image and per-fragment EPE out."""
+    """Drag-edge preview: fragment deltas in, aerial image and per-fragment EPE out.
+
+    `assists` are sub-resolution bars: they are rasterised into the same mask and change the aerial image, but they are
+    not fragmented and no EPE is measured for them -- nothing is supposed to print there. That is the whole difference
+    between a target and an assist, and it is why they are kept as their own list rather than merged into the target."""
 
     def __init__(self, target: Sequence[Polygon], imager: Imager, resist: ResistModel, tone: str = "clear_field",
                  pixel: float = 8.0, margin: float = 480.0, fragments: FragmentOptions | None = None,
-                 quality: Quality = STANDARD, search: float = 150.0):
+                 quality: Quality = STANDARD, search: float = 150.0, assists: Sequence[Polygon] = ()):
         self.target = list(target)
+        self.assists = list(assists)
         self.search = search
         self._frag_opts = fragments or FragmentOptions()
         self.pm = ProcessModel(imager, resist, tone, pixel, margin)
         self.fl: FragmentedLayout = fragment_polygons(self.target, self._frag_opts)
-        self.grid: Grid = self.pm.grid_for(self.fl.polys)
+        self.grid: Grid = self.pm.grid_for(self._masked())
         # Annotated rather than inferred: numpy's stubs infer a fixed 1-D shape from np.zeros(n), and every expression
         # that reassigns this (np.clip in the GUI's auto step, np.zeros in set_target) then trips the type check.
         self.deltas: NDArray[np.float64] = np.zeros(len(self.fl.frags))
@@ -60,6 +65,13 @@ class PreviewEngine:
         self._t: np.ndarray | None = None
         self._quality = quality
         self.imager.energy = quality.energy
+
+    def _masked(self) -> list[Polygon]:
+        """Everything that becomes chrome: the target (fragmented, later) plus the assists (fixed).
+
+        The field has to cover the assists too: they sit outside the target's bounding box by design, and a grid that
+        stopped at the target would simply not contain them."""
+        return list(self.fl.polys) + self.assists
 
     @property
     def imager(self) -> Imager:
@@ -75,11 +87,16 @@ class PreviewEngine:
             self._quality = quality
             self.invalidate()
 
-    def set_target(self, target: Sequence[Polygon]) -> None:
-        """Replace the layout: re-fragment, re-grid and drop every delta."""
+    def set_target(self, target: Sequence[Polygon], assists: Sequence[Polygon] | None = None) -> None:
+        """Replace the layout: re-fragment, re-grid and drop every delta.
+
+        `assists` replaces the assist bars; passing None keeps the ones already there, which is what a change that only
+        touches the target needs."""
         self.target = list(target)
+        if assists is not None:
+            self.assists = list(assists)
         self.fl = fragment_polygons(self.target, self._frag_opts)
-        self.grid = self.pm.grid_for(self.fl.polys)
+        self.grid = self.pm.grid_for(self._masked())
         self.deltas = np.zeros(len(self.fl.frags))
         self._t = None
         self._mask = None
@@ -102,7 +119,7 @@ class PreviewEngine:
 
     def render(self) -> Frame:
         t0 = time.perf_counter()
-        mask = self.fl.build(self.deltas.tolist())
+        mask = self.fl.build(self.deltas.tolist()) + self.assists
         block = self._changed_block(mask)
         fg, bg = _tone_transmissions(self.pm.tone)
         if self._t is None or block is None:

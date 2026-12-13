@@ -105,6 +105,31 @@ EL 带「≥」是因为默认剂量网格（±12%）还不够宽，真实窗口
 
 ---
 
+## M6.6 — SRAF 从「内核有个开关」变成「外面能用」（已完成 2026-12-13）
+
+**为什么**：内核一直有规则式辅助图形 + 可打印性检查，但只有 `opc --sraf` 一个布尔开关，条默认落在目标自己那一层、
+写完就分不开；GUI 里根本没有「辅助」这个概念，把带条的 GDS 打开会被当成主图形去修正、去量 EPE。
+
+**做成了什么**
+
+- **CLI**：`--sraf-layer L[:D]`（条落到独立层/数据类型；内核只能改数据类型，层号由我们在写盘前重新打标）、
+  `--sraf-width`、`--sraf-distance`、`--sraf-max-bars`。没给 `--sraf` 时这些参数会在 stderr 说一句被忽略。
+- **报告**：`opc.sraf` 现在写出 `enabled`、实际使用的全部参数（含没改的默认值，如 `pitch 140 / min_space 420 /
+  inset 30 / min_edge 120 / min_width 24 / check_print true`）和**每一根条的 bbox / 宽 / 长 / 层**——原来只有个数。
+- **GUI**：图层面板从「显示 / 模拟」两列变成「显示 / 目标 / 辅助」三列，目标与辅助**互斥**，且不允许零目标层（辅助
+  单独仿真没有意义）。`PreviewEngine.assists` 只进掩模与网格包围盒，不碎片化、不量 EPE；`scan`/`mef` 把条一起成像，
+  所以工艺窗口与画布说的是同一件事。画布左下角提示掩模里含几根辅助图形。
+- **实测**：dense_lines 加 6 根条（`--sraf-layer 5:2`），EPE rms 5.21 → 1.47 nm，输出文件分层 (1,0)+(5,2)。
+
+**验收**：`pytest -q` 120 passed（+9）；`test_sraf_bars_can_be_moved_to_their_own_layer_and_are_reported_one_by_one`、
+`test_assists_join_the_mask_but_not_the_fragments`、`test_assist_bars_are_in_the_mask_but_are_not_the_target`、
+`test_a_second_layer_can_be_an_assist_instead_of_a_target` 各守一层语义。
+
+**还没做的**：GUI 里直接「放 SRAF」（现在只能读别人放好的层）、条的最小间距按 MRC 规则反查（`clearance` 是常数）、
+`pw`/`simulate` 的 CLI 还不接受辅助层（只有 GUI 把 assist 一起送进扫描）。
+
+---
+
 ## M7 — 把已知局限从「标注」变成「量化」
 
 **为什么**：README 现在诚实列了四条局限，但都是文字。对外讲物理时，「约 5.6%」这种数字应该由 `selftest`
@@ -141,5 +166,6 @@ EL 带「≥」是因为默认剂量网格（±12%）还不够宽，真实窗口
 3. ~~**GUI「导出视图 PNG」**~~（2026-12-11 完成）：`QWidget.grab()`，不引入新依赖。**M5 结项。**
 4. ~~**M6 工艺窗口**~~（2026-12-11 完成）。
 5. ~~**M6.5 界面：面板注册表 + 联动检查器 + 实验记录**~~（2026-12-13 完成）。
+5.5 ~~**M6.6 SRAF 打穿到 CLI / 报告 / GUI**~~（2026-12-13 完成）。
 6. **M7 误差报表**：成本低（只写测试与报告），但把「可信」这件事落到实处。
 7. **M8**：等功能面稳定再发 0.2.0，不要为发布赶工。

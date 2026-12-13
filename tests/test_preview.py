@@ -165,3 +165,23 @@ def test_preview_does_not_import_qt():
     code = "import noviceopc.preview, sys; print('PySide6' in sys.modules)"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "False"
+
+
+# ------------------------------------------------------------------------------------------------ assist features
+def test_assists_join_the_mask_but_not_the_fragments():
+    """A SRAF is chrome in the mask and nothing else: no fragments, no EPE, but the field has to hold it."""
+    target = [rectangle(-100.0, -200.0, -20.0, 200.0), rectangle(20.0, -200.0, 100.0, 200.0)]
+    imager = Imager(193.0, 0.75, Source.conventional(0.5), kernel_nm=320.0)
+    bar = rectangle(-176.0, -200.0, -140.0, 200.0)
+    plain = PreviewEngine(target, imager, ConstantThreshold(0.3), pixel=8.0, margin=200.0)
+    withbar = PreviewEngine(target, imager, ConstantThreshold(0.3), pixel=8.0, margin=200.0, assists=[bar])
+
+    assert len(withbar.fl.frags) == len(plain.fl.frags)                 # nothing to drag on an assist
+    assert len(withbar.render().epe) == len(plain.render().epe)         # and nothing measured on it
+    assert len(withbar.render().mask) == len(plain.render().mask) + 1   # but it is in the mask
+    assert withbar.grid.nx > plain.grid.nx                              # the field grew to contain it
+
+    withbar.set_target(target)                                          # no assists argument: keep the bars
+    assert withbar.assists and withbar.grid.nx > plain.grid.nx
+    withbar.set_target(target, [])
+    assert not withbar.assists and withbar.grid.nx == plain.grid.nx

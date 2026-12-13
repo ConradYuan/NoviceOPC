@@ -142,3 +142,26 @@ def test_mef_refuses_a_bias_that_bridges_the_neighbours():
     """A +-5 % bias is a measurement; a bias wider than half the space is a different layout, and must not pass."""
     case = case_by_key("dense_lines")
     assert mef(case.recipe, case.target(), quality=STANDARD, delta_nm=60.0) is None
+
+
+def test_assist_bars_are_in_the_mask_but_are_not_the_target():
+    """The window asks how the process holds the main feature: the bars change the print, and nothing else."""
+    from noviceopc.kernel.geometry import rectangle
+
+    case = case_by_key("isolated_line")
+    target = case.target()
+    bare = scan(case.recipe, target, doses=(1.0,), defocuses=(0.0,), quality=STANDARD)
+    bar = rectangle(-185.0, -400.0, -145.0, 400.0)          # 100 nm from the drawn edge
+    withbar = scan(case.recipe, target, doses=(1.0,), defocuses=(0.0,), quality=STANDARD, assists=[bar])
+
+    assert withbar.probe == bare.probe                      # the bar cannot move the probe
+    assert withbar.drawn_cd_nm == pytest.approx(bare.drawn_cd_nm)     # nor the width "as drawn"
+    # The bar pulls light away from the edge, so the line prints measurably thinner: ~4.5 nm at 100 nm here. The
+    # exact number is optics, so the test only pins the sign and that it is not a rounding-level change.
+    assert withbar.spec.cd_nominal < bare.spec.cd_nominal - 2.0
+    assert withbar.cd(1.0, 0.0) == pytest.approx(withbar.spec.cd_nominal)
+
+    mef_bare = mef(case.recipe, target, quality=STANDARD, delta_nm=5.0)
+    mef_bar = mef(case.recipe, target, quality=STANDARD, delta_nm=5.0, assists=[bar])
+    assert mef_bar is not None and mef_bare is not None
+    assert mef_bar != pytest.approx(mef_bare, abs=1e-3)     # the bar changes the amplification, so MEEF moves
