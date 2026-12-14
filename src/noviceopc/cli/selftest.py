@@ -8,16 +8,18 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import cast
 
 import numpy as np
 from scipy.special import erf
 
-from ..kernel.geometry import rectangle
+from ..kernel.geometry import bbox_of, rectangle
 from ..kernel.opc.common import ProcessModel, measure_epe
-from ..kernel.optics import Imager, Source, pupil
+from ..kernel.optics import Grid, Imager, Source, pupil, transmission_from_polygons
 from ..kernel.resist import ConstantThreshold, convolve_kernel
+from ..process.recipe import Optics, Recipe
 
 LAMBDA = 193.0
 NA = 1.35
@@ -29,11 +31,13 @@ class Result:
     ok: bool
     detail: str
     seconds: float
+    table: str = ""                # optional multi-line table printed under the one-line result
 
 
-def _imager(source: Source, kernel_nm: float, pixel: float, **kw) -> Imager:
+def _imager(source: Source, kernel_nm: float, pixel: float, energy: float = 1.0, **kw) -> Imager:
     nk = int(round(kernel_nm / pixel))
-    return Imager(wavelength=LAMBDA, na=NA, source=source, kernel_nm=nk * pixel, energy=1.0, max_kernels=100000, **kw)
+    return Imager(wavelength=LAMBDA, na=NA, source=source, kernel_nm=nk * pixel, energy=energy,
+                  max_kernels=100000, **kw)
 
 
 def _binary(rng: np.random.Generator, n: int) -> np.ndarray:
@@ -240,7 +244,160 @@ def check_epe() -> tuple[bool, str]:
                        f"(max error {err:.3f} nm)")
 
 
-CHECKS: list[tuple[str, Callable[[], tuple[bool, str]]]] = [
+
+# ======================================================================================
+# 10. what each quality tier costs in accuracy
+# ======================================================================================
+TIERS = (("draft", 0.90), ("standard", 0.95), ("high", 0.99))
+SOURCES = (("coherent", Source.conventional(0.0)), ("conventional .5", Source.conventional(0.5)),
+           ("annular .6-.8", Source.annular(0.6, 0.8)), ("dipole .2-.9", Source.dipole(0.2, 0.9)))
+
+
+def _table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
+    """A plain-text table: every column as wide as its widest cell, two spaces apart."""
+    widths = [max([len(header[i])] + [len(row[i]) for row in rows]) for i in range(len(header))]
+    lines = ["  ".join(cell.ljust(widths[i]) for i, cell in enumerate(header)).rstrip(),
+             "  ".join("-" * width for width in widths)]
+    lines += ["  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)).rstrip() for row in rows]
+    return "\n".join(lines)
+
+
+def _truncation_patterns(n: int, pixel: float) -> dict[str, np.ndarray]:
+    """Two masks to measure on: a 1:1 grating (what a layout looks like) and a random binary (the worst case)."""
+    side = n * pixel
+    grid = Grid(-0.5 * side, -0.5 * side, n, n, pixel)
+    pitch, width = side / 4.0, side / 8.0
+    grating = [rectangle(-0.5 * side + i * pitch, -0.5 * side, -0.5 * side + i * pitch + width, 0.5 * side)
+               for i in range(4)]
+    return {"grating 1:1": transmission_from_polygons(grating, grid, "clear_field", supersample=4),
+            "random 50%": _binary(np.random.default_rng(0), n)}
+
+
+def truncation_error(pattern: np.ndarray, pixel: float, source: Source,
+                     energy: float) -> tuple[float, float, int]:
+    """(max, rms) relative intensity error of the truncated SOCS image against the Abbe sum, and the kernels kept.
+
+    The pattern must fill the kernel domain exactly (side = pixel * n = kernel_nm): there the full-rank SOCS image
+    equals the Abbe sum to machine precision, so whatever is left is the truncation the tier asked for -- not the
+    boundary, not the rasterisation."""
+    n = pattern.shape[0]
+    im = _imager(source, n * pixel, pixel, energy=energy)
+    exact = _imager(source, n * pixel, pixel).abbe_image(pattern, pixel)
+    image = im.image_from_transmission(pattern, pixel, boundary="periodic")
+    peak = max(float(np.max(np.abs(exact))), 1e-12)
+    rms = max(float(np.sqrt(np.mean(exact ** 2))), 1e-12)
+    return (float(np.max(np.abs(image - exact))) / peak,
+            float(np.sqrt(np.mean((image - exact) ** 2))) / rms,
+            im.kernels(pixel).n)
+
+
+def check_kernel_truncation(n: int = 96, pixel: float = 8.0) -> tuple[bool, str, str]:
+    """What each quality tier leaves on the table: SOCS keeps `energy` of the eigenvalue sum and drops the rest.
+
+    This is the error the README quotes for "kernel truncation", and it is a *different* error from the real-space
+    kernel support measured by the coherent-edge and margin checks: here the field is exact and the sum is short."""
+    rows: list[tuple[str, ...]] = []
+    worst = (0.0, "")
+    curves: dict[tuple[str, str], list[float]] = {}
+    for pname, pattern in _truncation_patterns(n, pixel).items():
+        for sname, source in SOURCES:
+            for tier, energy in TIERS:
+                high, rms, kernels = truncation_error(pattern, pixel, source, energy)
+                rows.append((pname, sname, tier, f"{energy:.2f}", str(kernels), f"{high:.2e}", f"{rms:.2e}"))
+                curves.setdefault((pname, sname), []).append(high)
+                if high > worst[0]:
+                    worst = (high, f"{tier}/{sname}, {pname}")
+    # Keeping more of the sum may not help much, but it must not hurt: a curve that rises means the kernels are not
+    # ordered by eigenvalue, which would be a real defect rather than a coarse tier.
+    monotone = all(all(b <= a * 1.1 + 1e-12 for a, b in zip(curve, curve[1:], strict=False))
+                   for curve in curves.values())
+    high_energy = max(curves[(p, s)][-1] for p, s in curves)
+    ok = worst[0] < 3e-2 and monotone
+    detail = (f"worst {worst[0]:.1e} ({worst[1]}), high tier {high_energy:.1e}"
+              + ("" if monotone else "; NOT monotone in energy"))
+    header = ("pattern", "source", "tier", "energy", "kernels", "max |dI|", "rms |dI|")
+    return ok, detail, _table(header, rows)
+
+
+# ======================================================================================
+# 11. how much field the periodic preview needs
+# ======================================================================================
+def _aerial(polys: Sequence, grid: Grid, pixel: float, kernel_nm: float, energy: float,
+            boundary: str) -> np.ndarray:
+    t = transmission_from_polygons(polys, grid, "clear_field", supersample=4)
+    im = Imager(wavelength=LAMBDA, na=NA, source=Source.annular(0.6, 0.8), kernel_nm=kernel_nm, energy=energy)
+    return im.image_from_transmission(t, pixel, boundary=boundary)
+
+
+def padded_reference(polys: Sequence, bbox: Sequence[float], pixel: float, margin: float,
+                     kernel_nm: float) -> tuple[np.ndarray, Grid]:
+    """The unwrapped image of `polys` on a field `margin` wide either side: what the periodic preview approximates.
+
+    `margin` is snapped down to a whole pixel, so this grid and the candidates compared against it share one lattice
+    and the comparison is a crop rather than a resample."""
+    grid = Grid.from_bbox(bbox, pixel, pixel * math.floor(margin / pixel + 1e-9))
+    return _aerial(polys, grid, pixel, kernel_nm, 0.99, "padded"), grid
+
+
+def _layout_window(image: np.ndarray, grid: Grid, bbox: Sequence[float], pixel: float) -> np.ndarray:
+    """The part of `image` covering `bbox`. Every candidate margin is a whole number of pixels, so the grids share a
+    lattice and this is a crop rather than a resample."""
+    i0 = int(round((bbox[0] - grid.x0) / pixel))
+    i1 = int(round((bbox[2] - grid.x0) / pixel))
+    j0 = int(round((bbox[1] - grid.y0) / pixel))
+    j1 = int(round((bbox[3] - grid.y0) / pixel))
+    return image[j0:j1, i0:i1]
+
+
+def folding_error(polys: Sequence, bbox: Sequence[float], pixel: float, margin: float,
+                  reference: tuple[np.ndarray, Grid], kernel_nm: float, energy: float = 0.99) -> float:
+    """How much the periodic wrap changes the image over the layout, against a padded reference.
+
+    `margin` is snapped down to a whole pixel so the candidate and the reference share a pixel lattice."""
+    snapped = pixel * math.floor(margin / pixel + 1e-9)
+    grid = Grid.from_bbox(bbox, pixel, snapped)
+    image = _aerial(polys, grid, pixel, kernel_nm, energy, "periodic")
+    window = _layout_window(image, grid, bbox, pixel)
+    ref_image, ref_grid = reference
+    ref = _layout_window(ref_image, ref_grid, bbox, pixel)
+    peak = max(float(np.max(np.abs(ref))), 1e-12)
+    return float(np.max(np.abs(window - ref))) / peak
+
+
+def check_margin_adequacy(pixel: float = 8.0) -> tuple[bool, str, str]:
+    """The preview wraps its field periodically, so the mask comes back as its own neighbour at one field's distance.
+
+    How wide the field has to be before that ghost stops reaching the layout -- and are the presets on the safe side?
+    The reference is the same layout imaged with a padded boundary on a field four times the widest candidate."""
+    kernel_nm = 8.0 * LAMBDA / NA                      # the optical interaction range the field has to hold
+    polys = [rectangle(x - 45.0, -300.0, x + 45.0, 300.0) for x in (-300.0, 0.0, 300.0)]
+    bbox = bbox_of(polys)
+    extent = max(bbox[2] - bbox[0], bbox[3] - bbox[1])
+
+    ref_margin = 1000.0
+    reference = padded_reference(polys, bbox, pixel, ref_margin, kernel_nm)
+    floor = Recipe(Optics(), pixel, 0.0).margin_for(extent)        # what the rule falls back to
+    preset = Recipe(Optics(), pixel, 480.0).margin_for(extent)     # what a node actually hands the engine
+    notes = {round(floor, 6): "margin_for floor", round(preset, 6): "node preset", ref_margin: "reference"}
+
+    rows: list[tuple[str, ...]] = []
+    measured: dict[str, float] = {}
+    for margin in sorted({0.0, 64.0, 128.0, floor, preset, ref_margin}):
+        err = folding_error(polys, bbox, pixel, margin, reference, kernel_nm)
+        field = extent + 2.0 * pixel * math.floor(margin / pixel + 1e-9)
+        note = notes.get(round(margin, 6), "")
+        rows.append((f"{margin:.0f}", f"{field:.0f}", f"{field / kernel_nm:.2f}", f"{err:.2e}", note))
+        measured[note or f"{margin:.0f}"] = err
+    preset_err, floor_err = measured["node preset"], measured["margin_for floor"]
+    ok = preset_err < 1e-2 and floor_err < 1e-2
+    detail = (f"preset {preset:.0f} nm (field {extent + 2 * preset:.0f} nm = "
+              f"{(extent + 2 * preset) / kernel_nm:.2f} kernel domains) leaves {preset_err:.1e}; the rule's floor "
+              f"{floor:.0f} nm leaves {floor_err:.1e}")
+    header = ("margin", "field", "field/kernel", "max |dI|", "note")
+    return ok, detail, _table(header, rows)
+
+
+CHECKS: list[tuple[str, Callable[..., tuple[bool, str] | tuple[bool, str, str]]]] = [
     ("clear field images to I = 1", check_clear_field),
     ("SOCS matches brute-force Abbe", check_socs_vs_abbe),
     ("coherent edge matches the analytic profile", check_coherent_edge),
@@ -250,6 +407,8 @@ CHECKS: list[tuple[str, Callable[[], tuple[bool, str]]]] = [
     ("resist diffusion gives an erf profile", check_resist_diffusion),
     ("4x demagnification is scale invariant", check_demagnification),
     ("EPE tracks target translation", check_epe),
+    ("quality tiers: what the eigenvalue truncation costs", check_kernel_truncation),
+    ("margin: how much field the periodic preview needs", check_margin_adequacy),
 ]
 
 
@@ -257,8 +416,9 @@ def run() -> list[Result]:
     out = []
     for name, fn in CHECKS:
         t0 = time.perf_counter()
-        ok, detail = fn()
-        out.append(Result(name, ok, detail, time.perf_counter() - t0))
+        produced = fn()
+        table = cast(tuple[bool, str, str], produced)[2] if len(produced) > 2 else ""
+        out.append(Result(name, produced[0], produced[1], time.perf_counter() - t0, table))
     return out
 
 
@@ -266,6 +426,8 @@ def main() -> int:
     results = run()
     for r in results:
         print(f"[{'ok' if r.ok else 'FAIL'}] {r.name:<52} {r.detail}  ({r.seconds:.1f} s)")
+        for line in r.table.splitlines():
+            print(f"      {line}")
     bad = [r.name for r in results if not r.ok]
     print(f"{len(results) - len(bad)}/{len(results)} checks passed" + (f"; failed: {', '.join(bad)}" if bad else ""))
     return 1 if bad else 0
