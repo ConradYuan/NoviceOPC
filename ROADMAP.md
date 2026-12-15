@@ -171,8 +171,10 @@ EL 带「≥」是因为默认剂量网格（±12%）还不够宽，真实窗口
 - ~~README 加两张图~~：`docs/images/before-after.png`（T 型结自动修正 2 步前后对比，含标题与图例）、
   `docs/images/process-window.png`（工艺窗口页签整窗截图，含 Bossung / 窗口图 / 检查器）。均为真实界面截图。
   README 同时更新了「七个页签 + 检查器」、图层「目标 / 辅助」、实验记录等与新界面一致的描述。
-- ~~CI 矩阵加 macOS~~：`ubuntu-latest / windows-latest / macos-latest` × Python 3.10 / 3.13；macOS 不需要 Linux 那套 Qt
-  系统库（PySide6 wheel 自带）。
+- ~~CI 矩阵加 macOS~~：`ubuntu-latest / windows-latest / macos-15-intel` × Python 3.10 / 3.13；macOS 不需要 Linux 那套 Qt
+  系统库（PySide6 wheel 自带）。**起初用 `macos-latest`（arm64），一次文档提交的 macOS 3.10 任务被 GitHub 以
+  「not acquired by Runner of type hosted / arm64 capacity constraints」取消**（同次其余 6 个任务与上一提交的 macOS 两面都通过），
+  所以改钉 x86_64 的 `macos-15-intel`（支持到 2027-08）。
 - **发布动作**：`main` 与 tag `v0.2.0` 已推送（`cf2f7ec`）。**还没做的是 PyPI 首发**：拿到 token 后
   `python -m build && twine upload dist/*`，再确认 `pip install noviceopc` 后 `noviceopc gui` 能起
   （Windows 上 `noviceopc-gui.exe` 双击）。

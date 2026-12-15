@@ -79,7 +79,8 @@
 - 测试从 62 条增加到 **147 条**：覆盖 `opc` / `simulate` / `pw` 的命令行行为与报告、SRAF 的层语义与报告几何、
   GUI 面板注册表、联动检查器、实验记录（含裁剪漂移）、Bossung 与画布联动、工艺窗口辅助层、
   以及 `selftest` 三张表的回归断言。
-- CI 矩阵扩展为 **Ubuntu / Windows / macOS** × Python 3.10 / 3.13；macOS 使用 PySide6 wheel 自带的 Qt。
+- CI 矩阵扩展为 **Ubuntu / Windows / macOS** × Python 3.10 / 3.13；macOS 跑在 `macos-15-intel`（x86_64）镜像上
+  （`macos-latest` 是 arm64，托管容量紧张时任务会拿不到 runner），Qt 用 PySide6 wheel 自带的。
 - 包元数据补上 `[project.urls]`（Homepage / Repository / Issues / Changelog），版本号升至 0.2.0。
 
 ## [0.1.0] - 2026-12-08

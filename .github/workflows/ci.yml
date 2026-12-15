@@ -12,7 +12,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macos-latest is Apple Silicon, and arm64 hosted capacity has been dropping jobs ("not acquired by
+        # Runner of type hosted"). The x86_64 image avoids that queue; macos-15-intel is supported through Aug 2027.
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
         python-version: ["3.10", "3.13"]
     steps:
       - uses: actions/checkout@v4
