@@ -1,8 +1,9 @@
 # 路线图
 
-> 状态：0.1.0 Alpha。当前已有的是「交互式预演 + 教学」这条主线：拖边实时预览、五个案例、六步向导、十个工艺节点、
-> 图层页签、GDS 导入与掩模导出，外加无头的 `demo` / `nodes` / `bench` / `selftest` 和 62 个测试（含 ruff、mypy 门禁）。
-> 这份路线图只列**下一步做什么**，以及每一项为什么值得做、做完怎么验收。
+> 状态：**0.2.0**（2026-12-15）。主线是「输入 → 修正 → 验证 → 输出」的闭环：拖边实时预览、五个案例、
+> 十个工艺节点、七个页签的界面（向导 / 参数 / 案例 / 图层 / 工艺窗口 / 实验记录 / 术语）与画布下方的联动检查器、
+> SRAF、命令行 `opc` / `simulate` / `pw` / `selftest` / `demo` / `nodes` / `bench`，147 个测试（含 ruff、mypy 门禁）。
+> 这份路线图保留已完成项的记录；0.3 的候选列在文末。
 
 排序依据三条：能不能立刻扩大用户面 → 能不能让「讲得清的物理」更站得住 → 工程上能不能复用已有内核。
 凡是需要重写数值内核的（矢量成像、ILT 实用化）都排到 0.3 之后，不进 0.2。
@@ -162,12 +163,18 @@ EL 带「≥」是因为默认剂量网格（±12%）还不够宽，真实窗口
 
 ---
 
-## M8 — 发布
+## M8 — 发布（已完成 2026-12-15）
 
-- `[project.urls]` 补上（现在故意留空，等有 remote；remote 已经有了）、CHANGELOG、0.2.0 tag。
-- PyPI 首发：`pip install noviceopc` 之后 `noviceopc gui` 能起（Windows 上 `noviceopc-gui.exe` 双击）。
-- README 加两张图（拖动前后的对比、工艺窗口曲线）——没有图的仿真器很难被点开。
-- CI 矩阵加 macOS（Qt 依赖与 Linux 不同，先在本地验证再进矩阵）。
+- ~~`[project.urls]` 补上~~：Homepage / Repository / Issues / Changelog 四个 URL 写进 `pyproject.toml`。
+- ~~CHANGELOG、0.2.0 tag~~：新增 `CHANGELOG.md`（0.2.0 与 0.1.0 两段）；版本号升至 `0.2.0`（`pyproject.toml` 与
+  `noviceopc.__version__`）；本地 annotated tag `v0.2.0`。
+- ~~README 加两张图~~：`docs/images/before-after.png`（T 型结自动修正 2 步前后对比，含标题与图例）、
+  `docs/images/process-window.png`（工艺窗口页签整窗截图，含 Bossung / 窗口图 / 检查器）。均为真实界面截图。
+  README 同时更新了「七个页签 + 检查器」、图层「目标 / 辅助」、实验记录等与新界面一致的描述。
+- ~~CI 矩阵加 macOS~~：`ubuntu-latest / windows-latest / macos-latest` × Python 3.10 / 3.13；macOS 不需要 Linux 那套 Qt
+  系统库（PySide6 wheel 自带）。
+- **待做的发布动作**（需要网络）：`git push origin main --tags`；以及 `python -m build` + `twine upload dist/*`
+  首发 PyPI，确认 `pip install noviceopc` 后 `noviceopc gui` 能起（Windows 上 `noviceopc-gui.exe` 双击）。
 
 ---
 
@@ -179,5 +186,13 @@ EL 带「≥」是因为默认剂量网格（±12%）还不够宽，真实窗口
 4. ~~**M6 工艺窗口**~~（2026-12-11 完成）。
 5. ~~**M6.5 界面：面板注册表 + 联动检查器 + 实验记录**~~（2026-12-13 完成）。
 5.5 ~~**M6.6 SRAF 打穿到 CLI / 报告 / GUI**~~（2026-12-13 完成）。
-6. **M7 误差报表**：成本低（只写测试与报告），但把「可信」这件事落到实处。
-7. **M8**：等功能面稳定再发 0.2.0，不要为发布赶工。
+6. ~~**M7 误差报表**~~（2026-12-15 完成）：三张实测表 + 离焦符号锚定。
+7. ~~**M8 发布**~~（2026-12-15 完成）：元数据、CHANGELOG、0.2.0、配图、macOS CI。**0.2 结项**，剩下只是推送与 PyPI 上传。
+
+## 0.3 的候选（不排期）
+
+- 工作区存盘：把实验记录、当前选择与视图布局存回工程文件。
+- Bossung 曲线 ↔ 画布高亮联动；并排双画布的前后对比。
+- SRAF 的条间距按 MRC 规则反查（`clearance` 仍是常数）；单根辅助条的手动增删。
+- 4× 缩倍、矢量 / 偏振成像、EUV 掩模三维效应（需要动内核，单独开分支）。
+- 与商用工具对拍离焦符号（若对接，需要整体翻转 `defocus_nm`）。
