@@ -4,10 +4,14 @@ These are the numbers the README quotes, so they are pinned here rather than in 
 the ones here use small fields so the suite stays fast."""
 from __future__ import annotations
 
+import math
+
 from noviceopc.cli.selftest import (
     LAMBDA,
     NA,
     _truncation_patterns,
+    check_defocus_sign,
+    check_defocus_symmetry,
     check_kernel_truncation,
     check_margin_adequacy,
     folding_error,
@@ -68,3 +72,38 @@ def test_both_measurements_report_a_table_and_a_verdict():
     ok, detail, table = check_margin_adequacy(pixel=16.0)
     assert ok and "note" in table and "preset" in detail
     assert "margin_for floor" in table and "node preset" in table
+
+
+# ------------------------------------------------------------------------------------------------ defocus sign
+def test_a_quadrature_phase_is_what_breaks_defocus_symmetry():
+    """I(-z) = I(+z; t*) is an identity: a real transmission (binary, 6 % attPSM -- -0.245 is real -- alternating
+    PSM) is exactly symmetric, so no 0/180-degree phase mask can reveal the sign of z."""
+    from noviceopc.cli.selftest import _phase_mask, defocus_asymmetry
+    from noviceopc.kernel.optics import Source
+
+    source = Source.annular(0.6, 0.8)
+    for kind in ("binary", "att6", "alt"):
+        assert defocus_asymmetry(_phase_mask(48, kind), 8.0, 60.0, source) < 1e-12
+    assert defocus_asymmetry(_phase_mask(48, "quad"), 8.0, 60.0, source) > 1e-2
+
+
+def test_the_defocus_sign_is_the_one_of_fresnel_propagation():
+    ok, detail = check_defocus_sign()
+    assert ok, detail
+    assert "Fresnel(+z)" in detail and "Fresnel(-z)" in detail
+
+
+def test_the_defocus_checks_report_their_verdicts():
+    ok, detail, table = check_defocus_symmetry()
+    assert ok and "attPSM" in table and "90 deg" in table
+    assert "symmetric" in detail
+
+
+def test_a_phase_mask_is_built_the_way_the_checks_assume():
+    from noviceopc.cli.selftest import _phase_mask
+
+    att = _phase_mask(48, "att6")
+    assert att.dtype == complex and att.shape == (48, 48)
+    assert {round(v.real, 6) for v in att[0]} == {1.0, round(-math.sqrt(0.06), 6)}   # real: an attenuator, not a phase
+    quad = _phase_mask(48, "quad")
+    assert any(v.imag != 0.0 for v in quad[0])                                       # complex: the probe that can see z

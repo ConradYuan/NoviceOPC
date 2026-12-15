@@ -34,9 +34,9 @@ class Result:
     table: str = ""                # optional multi-line table printed under the one-line result
 
 
-def _imager(source: Source, kernel_nm: float, pixel: float, energy: float = 1.0, **kw) -> Imager:
+def _imager(source: Source, kernel_nm: float, pixel: float, energy: float = 1.0, na: float = NA, **kw) -> Imager:
     nk = int(round(kernel_nm / pixel))
-    return Imager(wavelength=LAMBDA, na=NA, source=source, kernel_nm=nk * pixel, energy=energy,
+    return Imager(wavelength=LAMBDA, na=na, source=source, kernel_nm=nk * pixel, energy=energy,
                   max_kernels=100000, **kw)
 
 
@@ -397,6 +397,88 @@ def check_margin_adequacy(pixel: float = 8.0) -> tuple[bool, str, str]:
     return ok, detail, _table(header, rows)
 
 
+
+# ======================================================================================
+# 12. defocus sign
+# ======================================================================================
+def _phase_mask(n: int, kind: str) -> np.ndarray:
+    """1-D structures along x, replicated over y: binary, 6 % attPSM, alternating PSM, or a 90-degree phase line."""
+    x = np.arange(n)
+    lo, hi = n // 2 - n // 8, n // 2 + n // 8
+    if kind == "binary":
+        values = np.where((x >= lo) & (x < hi), 0.0, 1.0)
+    elif kind == "att6":
+        values = np.where((x >= lo) & (x < hi), -math.sqrt(0.06), 1.0)
+    elif kind == "alt":
+        values = np.where((x // 12) % 2 == 0, 1.0, -1.0)
+    elif kind == "quad":
+        values = np.where((x >= lo) & (x < hi), 1j, 1.0)
+    else:
+        raise ValueError(f"unknown mask kind {kind!r}")
+    return np.tile(values, (n, 1)).astype(complex)
+
+
+def defocus_asymmetry(mask: np.ndarray, pixel: float, defocus_nm: float, source: Source) -> float:
+    """max |I(+z) - I(-z)| over the field at full SOCS rank."""
+    n = mask.shape[0]
+    plus = _imager(source, n * pixel, pixel, defocus_nm=defocus_nm).image_from_transmission(
+        mask, pixel, boundary="periodic")
+    minus = _imager(source, n * pixel, pixel, defocus_nm=-defocus_nm).image_from_transmission(
+        mask, pixel, boundary="periodic")
+    return float(np.max(np.abs(plus - minus)))
+
+
+def check_defocus_symmetry() -> tuple[bool, str, str]:
+    """Which masks can see the sign of defocus at all: I(-z) = I(+z; t*) is an identity, so a mask whose transmission
+    is *real* -- binary, 6 % attPSM (-0.245 is real!), alternating PSM -- is exactly symmetric in z and no
+    0/180-degree phase-shifting mask can ever reveal the sign. A transmission that is neither 0 nor 180 degrees
+    (complex, t != t*) is the only kind that breaks the symmetry."""
+    n, pixel, z = 96, 8.0, 60.0
+    source = Source.annular(0.6, 0.8)
+    rows: list[tuple[str, ...]] = []
+    real_worst = 0.0
+    for kind, name in (("binary", "binary line"), ("att6", "6 % attPSM line"), ("alt", "alternating PSM")):
+        value = defocus_asymmetry(_phase_mask(n, kind), pixel, z, source)
+        real_worst = max(real_worst, value)
+        rows.append((name, "real (0/180 deg)", f"{value:.2e}"))
+    quad = defocus_asymmetry(_phase_mask(n, "quad"), pixel, z, source)
+    rows.append(("90 deg phase line", "complex", f"{quad:.2e}"))
+    ok = real_worst < 1e-12 and quad > 1e-2
+    detail = (f"real 0/180 deg masks are symmetric (worst {real_worst:.1e}); a 90 deg phase breaks it "
+              f"({quad:.1e} at z = {z:g} nm)")
+    return ok, detail, _table(("mask", "transmission", "max|I(+z)-I(-z)|"), rows)
+
+
+def fresnel_image(mask: np.ndarray, pixel: float, na: float, defocus_nm: float) -> np.ndarray:
+    """Independent paraxial angular-spectrum propagation of `mask` by +z, the field travelling toward +z:
+    H(f) = exp(-i pi lambda z f^2) inside the NA stop. No pupil, no SOCS, no Abbe sum -- a different formula and a
+    different code path, which is what makes it a reference for the *sign*."""
+    n = mask.shape[0]
+    f = np.fft.fftfreq(n, d=pixel)
+    fx, fy = np.meshgrid(f, f)
+    inside = np.hypot(fx, fy) <= na / LAMBDA
+    phase = np.exp(-1j * math.pi * LAMBDA * defocus_nm * (fx ** 2 + fy ** 2))
+    return np.abs(np.fft.ifft2(np.fft.fft2(mask) * np.where(inside, phase, 0.0))) ** 2
+
+
+def check_defocus_sign() -> tuple[bool, str]:
+    """The sign convention, end to end: z > 0 is the image plane displaced +z along the propagation axis, i.e. the
+    ideal field propagated a further z. Only a quadrature-phase mask makes the two signs differ in intensity, so it is
+    the probe; the reference is the angular-spectrum propagator, a textbook formula independent of our pupil."""
+    n, pixel, na, z = 256, 4.0, 0.3, 60.0
+    mask = _phase_mask(n, "quad")
+    image = _imager(Source.conventional(0.0), n * pixel, pixel, na=na, defocus_nm=z).image_from_transmission(
+        mask, pixel, boundary="periodic")
+    forward = fresnel_image(mask, pixel, na, z)
+    backward = fresnel_image(mask, pixel, na, -z)
+    scale = max(float(np.max(forward)), 1e-12)
+    d_plus = float(np.max(np.abs(image - forward))) / scale
+    d_minus = float(np.max(np.abs(image - backward))) / scale
+    ok = d_plus < 1e-2 and d_minus > 10.0 * d_plus
+    return ok, (f"I(+z) vs Fresnel(+z) {d_plus:.1e}; vs Fresnel(-z) {d_minus:.1e} -> z > 0 is propagation along the "
+                f"beam (NA {na:g}, z {z:g} nm, 90 deg probe)")
+
+
 CHECKS: list[tuple[str, Callable[..., tuple[bool, str] | tuple[bool, str, str]]]] = [
     ("clear field images to I = 1", check_clear_field),
     ("SOCS matches brute-force Abbe", check_socs_vs_abbe),
@@ -409,6 +491,8 @@ CHECKS: list[tuple[str, Callable[..., tuple[bool, str] | tuple[bool, str, str]]]
     ("EPE tracks target translation", check_epe),
     ("quality tiers: what the eigenvalue truncation costs", check_kernel_truncation),
     ("margin: how much field the periodic preview needs", check_margin_adequacy),
+    ("defocus symmetry: only a complex mask breaks it", check_defocus_symmetry),
+    ("defocus sign matches Fresnel propagation", check_defocus_sign),
 ]
 
 
