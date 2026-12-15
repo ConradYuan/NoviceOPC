@@ -173,8 +173,9 @@ EL 带「≥」是因为默认剂量网格（±12%）还不够宽，真实窗口
   README 同时更新了「七个页签 + 检查器」、图层「目标 / 辅助」、实验记录等与新界面一致的描述。
 - ~~CI 矩阵加 macOS~~：`ubuntu-latest / windows-latest / macos-latest` × Python 3.10 / 3.13；macOS 不需要 Linux 那套 Qt
   系统库（PySide6 wheel 自带）。
-- **待做的发布动作**（需要网络）：`git push origin main --tags`；以及 `python -m build` + `twine upload dist/*`
-  首发 PyPI，确认 `pip install noviceopc` 后 `noviceopc gui` 能起（Windows 上 `noviceopc-gui.exe` 双击）。
+- **发布动作**：`main` 与 tag `v0.2.0` 已推送（`cf2f7ec`）。**还没做的是 PyPI 首发**：拿到 token 后
+  `python -m build && twine upload dist/*`，再确认 `pip install noviceopc` 后 `noviceopc gui` 能起
+  （Windows 上 `noviceopc-gui.exe` 双击）。
 
 ---
 
