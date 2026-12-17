@@ -33,6 +33,12 @@ def test_simulate_writes_the_print_and_a_report(tmp_path, capsys):
     # GDSII writers fracture long boundaries, so the file may hold more polygons than there are contours.
     assert data["print"]["polygons"] <= len(printed)
     assert data["process"]["quality"] == "standard"
+    from noviceopc.process import case_by_key, layout_extent
+
+    case = case_by_key("isolated_line")
+    expected_margin = case.recipe.margin_for(layout_extent(case.target()))
+    assert data["process"]["margin_nm"] == pytest.approx(expected_margin)   # the engine's margin, not the fixed 480
+    assert data["process"]["grid"][0] * data["process"]["pixel_nm"] >= case.recipe.optics.kernel_nm
     assert data["print"]["epe_nm"]["rms"] > 0.0      # as drawn, the line does not print exactly
     area = sum(p.to_shapely().area for p in printed)
     assert area == pytest.approx(data["print"]["area_nm2"], rel=0.02)

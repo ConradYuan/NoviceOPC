@@ -7,6 +7,12 @@
 
 ### 修复
 
+- **`opc` 对「什么都没印出来」给出 verdict**：修正后若每个目标边的 EPE 都饱和在搜索窗上，不再当作成功——模拟最终
+  掩模的印制轮廓并在报告 `opc` 中写 `prints: false`（或 `epe_saturated: true`），摘要给 verdict，stderr 警告并以
+  **退出码 3** 结束（掩模与报告仍写出供检查）。`node_500 + isolated_line` 现在明确报「nothing prints」，不再打印
+  `model, 5 iteration(s), EPE 150 → 150` 后静默退出。
+- **`simulate` 报告的 `margin_nm` 改为实际仿真的 `engine.pm.margin`**（与同报告里的 `grid` / `pixel_nm` 自洽）；
+  `opc` 报告的 `margin_nm` 也已经是实际 `model.margin`（原来的固定 `recipe.margin = 480 nm` 与网格矛盾）。
 - **`opc` / `demo` 的仿真场改用与 `simulate` / `pw` / GUI 相同的边距规则**：新增 `Recipe.process_model(extent)` 与
   `Recipe.model_for(layout)` 统一入口（`opc` / `demo` / `simulate` / `pw` / 预览 / GUI 都用它），`layout_extent` 改为整体
   包围盒的短边，保证周期场两轴都 ≥ 一个核域。此前 `process_model()` 固定用节点 `margin` 480 nm：`node_500 + isolated_line`

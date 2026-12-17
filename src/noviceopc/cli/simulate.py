@@ -147,7 +147,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     stats = _epe_stats(epe)
     if args.report:
-        recipe, model = layout.recipe, layout.recipe.model_for(layout.target + list(layout.assists))
+        recipe = layout.recipe
         report = {
             "input": {"source": layout.source, "case": layout.case, "layers": layout.labels,
                       "polygons": len(layout.target),
@@ -160,7 +160,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "n_image": recipe.optics.n_image,
                 "source": source_text(recipe.optics.source),
                 "pixel_nm": recipe.pixel,
-                "margin_nm": model.margin,
+                "margin_nm": engine.pm.margin,
                 "tone": recipe.tone,
                 "anchor_cd_nm": recipe.anchor_cd,
                 "anchor_shape": recipe.anchor_shape,

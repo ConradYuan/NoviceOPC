@@ -95,6 +95,25 @@ class _Run:
     seconds: float
     assists: list[Polygon]                 # the bars as written: retinted to --sraf-layer when one was given
     sraf: SRAFOptions                      # the settings actually used, so the report states the defaults
+    prints: bool                           # the corrected mask produces a printed contour
+    saturated: bool                        # every target edge's EPE saturated at +-search after OPC
+
+
+def _verdict(model: ProcessModel, target: Sequence[Polygon], result: OPCResult,
+             options: OPCOptions) -> tuple[bool, bool]:
+    """(prints, saturated) of the corrected mask.
+
+    `measure_epe` saturates every edge at +-search when no level crossing was found near it; if every EPE is
+    saturated the metric says nothing about how close the print is (and usually means nothing printed at all), so
+    the printed contour of the final mask is simulated to tell absence from a merged feature."""
+    search = float(options.model.search)
+    n = int(result.epe_after.get("n", 0))
+    saturated = n > 0 and float(result.epe_after.get("rms", 0.0)) >= search * (1.0 - 1e-9)
+    if not saturated:
+        return n > 0, False
+    mask = list(result.polygons) + list(result.srafs)
+    grid = model.grid_for(list(target) + mask)
+    return bool(model.simulate(mask, grid).contours), True
 
 
 def _bar_geometry(polys: Sequence[Polygon]) -> list[dict[str, object]]:
@@ -159,6 +178,8 @@ def _report(run: _Run) -> dict[str, object]:
             "assists": len(run.assists),
             "epe_before_nm": result.epe_before,
             "epe_after_nm": result.epe_after,
+            "prints": run.prints,
+            "epe_saturated": run.saturated,
             "mrc": result.mrc,
             "log": result.log,
         },
@@ -188,6 +209,10 @@ def _print_summary(run: _Run) -> None:
           f"{run.seconds:.1f} s -> {len(result.polygons)} polygon(s){assists}")
     print(f"EPE       rms {before['rms']:.2f} -> {after['rms']:.2f} nm, "
           f"max {before['max']:.2f} -> {after['max']:.2f} nm")
+    if not run.prints:
+        print("verdict   nothing prints: the corrected mask has no resist contour")
+    elif run.saturated:
+        print("verdict   EPE saturated on every target edge: the print is merged, edges are not resolved")
     mrc = result.mrc
     if mrc.get("ok", True):
         print("MRC       ok")
@@ -257,7 +282,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"{out_path}: {exc}", file=sys.stderr)
         return 2
 
-    run = _Run(args, layout, result, out_path, seconds, assists, options.sraf)
+    prints, saturated = _verdict(model, layout.target, result, options)
+    run = _Run(args, layout, result, out_path, seconds, assists, options.sraf, prints, saturated)
     if args.report:
         report = jsonable(_report(run))
         try:
@@ -268,4 +294,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if not args.quiet:
         _print_summary(run)
+    if not run.prints or run.saturated:
+        if not run.prints:
+            print(f"warning: nothing prints at this node: the corrected mask produces no printed contour "
+                  f"(EPE saturated at {options.model.search:g} nm); {out_path} was still written for inspection",
+                  file=sys.stderr)
+        else:
+            print(f"warning: EPE is saturated on every target edge at {options.model.search:g} nm: the print is "
+                  f"merged and its edges are not resolved; {out_path} was still written for inspection",
+                  file=sys.stderr)
+        return 3
     return 0

@@ -154,7 +154,12 @@ noviceopc pw fixed.gds --node node_45 --layer 1:0 --assist-layer 5:2   # 扫描�
 版图的层名；目标文件里没有这些层（或者输入是教学案例、本来就没有层名）时，用 `--target-layer L[:D]` 指定。
 
 两者都支持 GDSII / OASIS（看后缀），`--report` 另存一份 JSON：阈值、网格、EPE 的 rms / max / mean、迭代日志
-（`opc`）、MRC（`opc`）、印出面积和 EPE 量的是谁（`simulate`）。
+（`opc`）、MRC（`opc`）、印出面积和 EPE 量的是谁（`simulate`）；`process.margin_nm` 都是实际仿真用的边距。
+
+**`opc` 的 verdict**：修正后如果每个目标边的 EPE 都饱和（`rms` 达到搜索窗 `±150 nm`），`opc` 会直接模拟最终掩模的
+印制轮廓，而不是把饱和值当成绩效：报告 `opc` 里写 `prints: false`（没印出东西），或 `prints: true` 且
+`epe_saturated: true`（全桥连、边都没分辨出来），摘要给出 `verdict`，stderr 明确警告，并以**退出码 3** 结束——掩模与
+报告仍写出供检查。正常修正退出码为 0；`3` 表示「跑完了，但这不是一次成功的修正」。
 
 两处故意不猜，三个命令一致：版图有多层时必须显式给 `--layer L[:D]`，版图文件必须显式给 `--node`——版图本身不带
 扫描机，猜错这两样会安静地做在错的东西上。`--stage rule|model|inverse`、`--sraf`、`--bias SPACE:NM` 属于 `opc`；

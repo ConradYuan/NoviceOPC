@@ -14,8 +14,8 @@ from noviceopc.process.layout_io import layers_of, read_polygons, write_polygons
 
 
 def _layout(path, layers=(1,)):
-    """A tiny layout with one line per layer, written to `path`."""
-    polys = [rectangle(-45.0 + 200.0 * i, -100.0, -20.0 + 200.0 * i, 100.0, layer=layer)
+    """A tiny layout with one 90 nm line per layer, written to `path` (wide enough to print at node_90)."""
+    polys = [rectangle(-45.0 + 200.0 * i, -100.0, 45.0 + 200.0 * i, 100.0, layer=layer)
              for i, layer in enumerate(layers)]
     write_polygons(path, polys)
     return path
@@ -36,6 +36,13 @@ def test_opc_case_writes_a_mask_and_a_report(tmp_path, capsys):
     assert data["input"]["polygons"] == 1
     assert data["opc"]["stage"] == "model"
     assert data["opc"]["epe_after_nm"]["rms"] <= data["opc"]["epe_before_nm"]["rms"]
+    assert data["opc"]["prints"] is True and data["opc"]["epe_saturated"] is False
+    from noviceopc.process import case_by_key, layout_extent
+
+    case = case_by_key("isolated_line")
+    expected_margin = case.recipe.margin_for(layout_extent(case.target()))
+    assert data["process"]["margin_nm"] == pytest.approx(expected_margin)
+    assert data["process"]["margin_nm"] > case.recipe.margin          # not the fixed 480 nm
     assert data["output"] == str(out)
 
 
@@ -149,3 +156,20 @@ def test_the_opc_model_takes_its_margin_from_the_layout():
     grid = model.grid_for(target)
     assert grid.nx * recipe.pixel >= recipe.optics.kernel_nm
     assert grid.ny * recipe.pixel >= recipe.optics.kernel_nm
+
+
+def test_opc_reports_that_nothing_prints_and_exits_nonzero(tmp_path, capsys):
+    """node_500 cannot print a 90 nm line: the corrected mask has no resist contour, EPE saturates, and the run must
+    not report success; the mask is still written for inspection and the report says prints: false."""
+    out, report = tmp_path / "mask.gds", tmp_path / "report.json"
+    code = main(["opc", "--case", "isolated_line", "--node", "node_500", "--stage", "rule",
+                 "--bias", "100:0", "--out", str(out), "--report", str(report), "-q"])
+    captured = capsys.readouterr()
+    assert code == 3
+    assert captured.out == ""                                 # -q keeps stdout clean; the verdict is on stderr
+    assert "nothing prints" in captured.err
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["opc"]["prints"] is False
+    assert data["opc"]["epe_saturated"] is True
+    assert data["opc"]["epe_after_nm"]["rms"] == pytest.approx(data["opc"]["epe_after_nm"]["max"])   # saturated
+    assert out.exists()                                       # still written, for inspection
