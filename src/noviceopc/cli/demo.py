@@ -14,7 +14,8 @@ from ..process import CASES, Case, resist_threshold
 
 
 def run_case(case: Case, with_opc: bool = True) -> None:
-    eng = engine_for(case.target(), case.recipe, STANDARD)
+    target = case.target()
+    eng = engine_for(target, case.recipe, STANDARD)
     frame = eng.render()
     rms = float((frame.epe ** 2).mean() ** 0.5)
     print(f"[{case.key}] {len(eng.fl.polys)} polygon(s), {len(eng.fl.frags)} fragments, "
@@ -22,7 +23,7 @@ def run_case(case: Case, with_opc: bool = True) -> None:
     print(f"  uncorrected  EPE rms {rms:6.2f} nm   max {float(np.max(np.abs(frame.epe))):6.2f} nm")
     if not with_opc:
         return
-    res = correct(case.target(), case.process_model(), OPCOptions())
+    res = correct(target, case.recipe.model_for(target), OPCOptions())
     b, a = res.epe_before, res.epe_after
     print(f"  model OPC    EPE rms {b['rms']:6.2f} -> {a['rms']:6.2f} nm   max {b['max']:6.2f} -> {a['max']:6.2f} nm "
           f"in {len(res.log)} iteration(s)")

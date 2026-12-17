@@ -7,8 +7,16 @@ import pytest
 from noviceopc.kernel.geometry import rectangle
 from noviceopc.kernel.opc.common import ProcessModel
 from noviceopc.kernel.optics import Imager, Source
-from noviceopc.preview import PreviewEngine
-from noviceopc.process import NODES, anchored_model, node_by_key, node_matching, resist_threshold
+from noviceopc.preview import PreviewEngine, engine_for
+from noviceopc.process import (
+    CASES,
+    NODES,
+    anchored_model,
+    layout_extent,
+    node_by_key,
+    node_matching,
+    resist_threshold,
+)
 
 
 def _anchor_engine(node):
@@ -59,6 +67,24 @@ def test_margin_keeps_the_periodic_field_at_least_one_kernel_wide():
         recipe = n.recipe_for()
         for extent in (n.anchor_cd, 4 * n.anchor_cd):
             assert extent + 2 * recipe.margin_for(extent) >= n.optics.kernel_nm
+
+
+@pytest.mark.parametrize("node", NODES, ids=lambda n: n.key)
+def test_every_node_and_case_model_fills_one_kernel_domain_on_both_axes(node):
+    """The OPC model must take its margin from the layout, not the node's fixed 480 nm: on node_500 + isolated_line the
+    field was 22x41 and every EPE saturated at +-150 nm. With margin_for on the shorter bounding-box side both axes
+    hold a kernel domain and the model is the same field the preview (simulate/pw/GUI) uses."""
+    for case in CASES:
+        recipe = node.recipe_for(case.recipe.tone, case.recipe.anchor_shape)
+        target = case.target()
+        model = recipe.model_for(target)
+        grid = model.grid_for(target)
+        assert model.margin == pytest.approx(recipe.margin_for(layout_extent(target)))
+        assert grid.nx * recipe.pixel >= recipe.optics.kernel_nm
+        assert grid.ny * recipe.pixel >= recipe.optics.kernel_nm
+        engine = engine_for(target, recipe)
+        assert (engine.grid.nx, engine.grid.ny) == (grid.nx, grid.ny)
+        assert engine.pm.margin == pytest.approx(model.margin)
 
 
 def test_threshold_cache_is_reused():

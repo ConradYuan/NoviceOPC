@@ -130,3 +130,22 @@ def test_the_report_states_the_sraf_settings_it_actually_used(tmp_path):
     sraf = data["opc"]["sraf"]
     assert sraf["enabled"] is False and sraf["placed"] == 0 and sraf["bars"] == []
     assert sraf["settings"]["width_nm"] == 40.0             # still says which defaults would have been used
+
+
+def test_the_opc_model_takes_its_margin_from_the_layout():
+    """`node_500 + isolated_line` used a fixed 480 nm margin (22x41 field) while simulate used ~4483 nm; the OPC model
+    has to be the same layout-aware model the rest of the tool builds."""
+    from noviceopc.cli.common import Layout
+    from noviceopc.cli.opc import _model
+    from noviceopc.process import case_by_key, layout_extent, node_by_key
+
+    case, node = case_by_key("isolated_line"), node_by_key("node_500")
+    target = case.target()
+    recipe = node.recipe_for(case.recipe.tone, case.recipe.anchor_shape)
+    layout = Layout(target, recipe, [], f"case {case.key}", case.key, node.key, ())
+    model = _model(layout)
+    assert model.margin == pytest.approx(recipe.margin_for(layout_extent(target)))
+    assert model.margin > recipe.margin                       # not the fixed 480 nm of the node preset
+    grid = model.grid_for(target)
+    assert grid.nx * recipe.pixel >= recipe.optics.kernel_nm
+    assert grid.ny * recipe.pixel >= recipe.optics.kernel_nm

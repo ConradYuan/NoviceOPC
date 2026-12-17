@@ -8,7 +8,7 @@ printed with; a :class:`Node` is a generation's scanner recipe, which only becom
 case, because the mask tone and the anchor shape belong to the layout, not to the node."""
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 
 from ..kernel.geometry import Polygon
@@ -18,6 +18,20 @@ from ..kernel.resist import ConstantThreshold
 from .anchor import anchor_threshold
 
 Text = dict[str, str]          # {'zh': ..., 'en': ...}
+
+
+def layout_extent(target: Sequence[Polygon]) -> float:
+    """The bounding-box side that fixes the simulation margin: the shorter one, in nm.
+
+    The field wraps periodically on both axes, so both have to reach one kernel domain; the margin brings the
+    shorter side up to it and the longer side then is wide enough too. The overall bounding box is what counts (two
+    features far apart make a wide layout), not the largest single polygon."""
+    boxes = [p.bbox for p in target]
+    if not boxes:
+        return 0.0
+    width = max(b[2] for b in boxes) - min(b[0] for b in boxes)
+    height = max(b[3] for b in boxes) - min(b[1] for b in boxes)
+    return min(width, height)
 
 
 @dataclass(frozen=True)
@@ -77,10 +91,11 @@ class Recipe:
         return self.optics.imager()
 
     def margin_for(self, extent: float) -> float:
-        """Simulation margin for a layout whose bounding box is `extent` nm wide.
+        """Simulation margin for a layout whose bounding box's shorter side is `extent` nm (`layout_extent`).
 
-        The preview wraps its field periodically, so the field has to be at least one kernel domain wide or the kernel
-        folds back onto the layout. Old nodes have micrometre-sized kernels, hence the large margins."""
+        The preview wraps its field periodically, so both field axes have to be at least one kernel domain wide or
+        the kernel folds back onto the layout; bringing the shorter side up to the kernel domain covers both. Old
+        nodes have micrometre-sized kernels, hence the large margins."""
         return max(self.margin, 0.5 * (self.optics.kernel_nm - extent))
 
     def threshold(self) -> float:
@@ -98,8 +113,19 @@ class Recipe:
     def is_anchored(self) -> bool:
         return _threshold_key(self) in _THRESHOLDS
 
-    def process_model(self) -> ProcessModel:
-        return ProcessModel(self.imager(), ConstantThreshold(self.threshold()), self.tone, self.pixel, self.margin)
+    def process_model(self, extent: float | None = None) -> ProcessModel:
+        """The process model for printing a layout whose bounding-box shorter side is `extent` nm.
+
+        The margin follows the layout: the field wraps periodically, so both axes have to hold at least one kernel
+        domain (`margin_for`). Callers that simulate a layout should use :meth:`model_for` (or pass
+        `layout_extent(polys)`); leaving `extent` out keeps the node's fixed margin, which is only safe for questions
+        that do not depend on the field (a threshold read-out)."""
+        margin = self.margin if extent is None else self.margin_for(float(extent))
+        return ProcessModel(self.imager(), ConstantThreshold(self.threshold()), self.tone, self.pixel, margin)
+
+    def model_for(self, layout: Sequence[Polygon]) -> ProcessModel:
+        """The process model for simulating `layout`: the one entry point the CLI, the GUI and the preview share."""
+        return self.process_model(layout_extent(layout))
 
     def with_optics(self, optics: Optics) -> Recipe:
         return replace(self, optics=optics)
@@ -130,8 +156,8 @@ class Case:
     def imager(self) -> Imager:
         return self.recipe.imager()
 
-    def process_model(self) -> ProcessModel:
-        return self.recipe.process_model()
+    def process_model(self, extent: float | None = None) -> ProcessModel:
+        return self.recipe.process_model(extent)
 
 
 @dataclass(frozen=True)

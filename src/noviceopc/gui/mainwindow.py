@@ -432,7 +432,7 @@ class MainWindow(QMainWindow):
             return
         self._sraf_key = assist_key(target, occupied=list(self.polygons), existing=sorted(self.assists))
         key = self._sraf_key
-        model = self._recipe().process_model()
+        model = self._recipe().model_for(target + self._assists())
         self._set_busy(tr("status.placing_sraf"))
         self._sraf_task = submit(lambda: place_assists(target, model, width=width, distance=distance,
                                                        max_bars=max_bars, layer=key), self._on_assists_placed)

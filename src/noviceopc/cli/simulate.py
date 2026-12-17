@@ -147,7 +147,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     stats = _epe_stats(epe)
     if args.report:
-        recipe, model = layout.recipe, layout.recipe.process_model()
+        recipe, model = layout.recipe, layout.recipe.model_for(layout.target + list(layout.assists))
         report = {
             "input": {"source": layout.source, "case": layout.case, "layers": layout.labels,
                       "polygons": len(layout.target),

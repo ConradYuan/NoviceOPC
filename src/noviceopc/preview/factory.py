@@ -7,15 +7,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from ..kernel.geometry import Polygon
-from ..kernel.resist import ConstantThreshold
 from ..process import Recipe
 from .engine import PreviewEngine
 from .quality import STANDARD, Quality
-
-
-def layout_extent(target: Sequence[Polygon]) -> float:
-    """The longer side of the layout's bounding box, in nm."""
-    return max((max(p.bbox[2] - p.bbox[0], p.bbox[3] - p.bbox[1]) for p in target), default=0.0)
 
 
 def engine_for(target: Sequence[Polygon], recipe: Recipe, quality: Quality = STANDARD,
@@ -28,6 +22,6 @@ def engine_for(target: Sequence[Polygon], recipe: Recipe, quality: Quality = STA
     The margin follows the layout: the preview field wraps periodically, so it has to be at least one kernel domain
     wide."""
     mask = list(target) + list(assists)
-    return PreviewEngine(list(target), recipe.imager(), ConstantThreshold(recipe.threshold()), recipe.tone,
-                         recipe.pixel, recipe.margin_for(layout_extent(mask)), quality=quality,
-                         assists=list(assists))
+    model = recipe.model_for(mask)
+    return PreviewEngine(list(target), model.imager, model.resist, model.tone, model.pixel, model.margin,
+                         quality=quality, assists=list(assists))

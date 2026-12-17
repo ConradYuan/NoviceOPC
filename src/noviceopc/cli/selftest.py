@@ -19,7 +19,7 @@ from ..kernel.geometry import bbox_of, rectangle
 from ..kernel.opc.common import ProcessModel, measure_epe
 from ..kernel.optics import Grid, Imager, Source, pupil, transmission_from_polygons
 from ..kernel.resist import ConstantThreshold, convolve_kernel
-from ..process.recipe import Optics, Recipe
+from ..process.recipe import Optics, Recipe, layout_extent
 
 LAMBDA = 193.0
 NA = 1.35
@@ -368,11 +368,13 @@ def check_margin_adequacy(pixel: float = 8.0) -> tuple[bool, str, str]:
     """The preview wraps its field periodically, so the mask comes back as its own neighbour at one field's distance.
 
     How wide the field has to be before that ghost stops reaching the layout -- and are the presets on the safe side?
-    The reference is the same layout imaged with a padded boundary on a field four times the widest candidate."""
+    The reference is the same layout imaged with a padded boundary on a field four times the widest candidate.
+    `field` is the shorter field side (layout shorter side + 2 margins): the axis the rule has to bring to a kernel
+    domain first."""
     kernel_nm = 8.0 * LAMBDA / NA                      # the optical interaction range the field has to hold
     polys = [rectangle(x - 45.0, -300.0, x + 45.0, 300.0) for x in (-300.0, 0.0, 300.0)]
     bbox = bbox_of(polys)
-    extent = max(bbox[2] - bbox[0], bbox[3] - bbox[1])
+    extent = layout_extent(polys)                      # the shorter bounding-box side: what the margin rule follows
 
     ref_margin = 1000.0
     reference = padded_reference(polys, bbox, pixel, ref_margin, kernel_nm)
@@ -393,7 +395,7 @@ def check_margin_adequacy(pixel: float = 8.0) -> tuple[bool, str, str]:
     detail = (f"preset {preset:.0f} nm (field {extent + 2 * preset:.0f} nm = "
               f"{(extent + 2 * preset) / kernel_nm:.2f} kernel domains) leaves {preset_err:.1e}; the rule's floor "
               f"{floor:.0f} nm leaves {floor_err:.1e}")
-    header = ("margin", "field", "field/kernel", "max |dI|", "note")
+    header = ("margin", "short field", "field/kernel", "max |dI|", "note")
     return ok, detail, _table(header, rows)
 
 

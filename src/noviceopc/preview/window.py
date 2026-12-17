@@ -15,11 +15,8 @@ import numpy as np
 import shapely
 
 from ..kernel.geometry import Polygon, offset
-from ..kernel.opc.common import ProcessModel
 from ..kernel.optics import Grid, transmission_from_polygons
-from ..kernel.resist import ConstantThreshold
 from ..process import Recipe
-from .factory import layout_extent
 from .quality import STANDARD, Quality
 
 MIN_NILS = 1.0                     # below this image log slope a "CD" is noise, not a poly line edge
@@ -238,9 +235,7 @@ def _prepare(recipe: Recipe, target: Sequence[Polygon], quality: Quality,
     `assists` are rasterised together with the target: the window asks how the process holds the main feature, and the
     assist bars are part of the mask that does the holding."""
     mask = list(target) + list(assists)
-    model = ProcessModel(recipe.imager(), ConstantThreshold(recipe.threshold()), recipe.tone, recipe.pixel,
-                         recipe.margin_for(layout_extent(mask)))
-    grid = model.grid_for(mask)
+    grid = recipe.model_for(mask).grid_for(mask)
     return grid, transmission_from_polygons(mask, grid, recipe.tone, supersample=quality.supersample)
 
 

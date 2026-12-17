@@ -124,9 +124,14 @@ def _sraf_report(run: _Run) -> dict[str, object]:
     }
 
 
+def _model(layout: Layout) -> ProcessModel:
+    """The OPC model for `layout`, with a field wide enough to hold one kernel domain around it."""
+    return layout.recipe.model_for(layout.target)
+
+
 def _report(run: _Run) -> dict[str, object]:
     layout, result = run.layout, run.result
-    recipe, model = layout.recipe, layout.recipe.process_model()
+    recipe, model = layout.recipe, _model(layout)
     grid = model.grid_for(layout.target)
     return {
         "input": {"source": layout.source, "case": layout.case, "layers": layout.labels,
@@ -138,7 +143,7 @@ def _report(run: _Run) -> dict[str, object]:
             "n_image": recipe.optics.n_image,
             "source": source_text(recipe.optics.source),
             "pixel_nm": recipe.pixel,
-            "margin_nm": recipe.margin,
+            "margin_nm": model.margin,
             "tone": recipe.tone,
             "anchor_cd_nm": recipe.anchor_cd,
             "anchor_shape": recipe.anchor_shape,
@@ -163,7 +168,7 @@ def _report(run: _Run) -> dict[str, object]:
 
 def _print_summary(run: _Run) -> None:
     args, layout, result = run.args, run.layout, run.result
-    recipe, model = layout.recipe, layout.recipe.process_model()
+    recipe, model = layout.recipe, _model(layout)
     grid = model.grid_for(layout.target)
     optics = recipe.optics
     before, after = result.epe_before, result.epe_after
@@ -230,7 +235,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.verbose:
         options.progress = _progress
 
-    model: ProcessModel = layout.recipe.process_model()
+    model = _model(layout)
     started = time.perf_counter()
     try:
         result = correct(layout.target, model, options)

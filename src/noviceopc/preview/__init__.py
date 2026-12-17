@@ -3,8 +3,9 @@
 No Qt here -- the GUI layer draws what :class:`PreviewEngine` returns."""
 from __future__ import annotations
 
+from ..process import layout_extent
 from .engine import Frame, PreviewEngine
-from .factory import engine_for, layout_extent
+from .factory import engine_for
 from .mapping import ViewTransform, drag_delta, fragment_layers, fragment_segments, hit_test
 from .profile import Profile, cut_width, edge_profile
 from .quality import DRAFT, HIGH, STANDARD, TIERS, Quality
