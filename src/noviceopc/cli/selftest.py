@@ -367,10 +367,12 @@ def folding_error(polys: Sequence, bbox: Sequence[float], pixel: float, margin: 
 def check_margin_adequacy(pixel: float = 8.0) -> tuple[bool, str, str]:
     """The preview wraps its field periodically, so the mask comes back as its own neighbour at one field's distance.
 
-    How wide the field has to be before that ghost stops reaching the layout -- and are the presets on the safe side?
-    The reference is the same layout imaged with a padded boundary on a field four times the widest candidate.
-    `field` is the shorter field side (layout shorter side + 2 margins): the axis the rule has to bring to a kernel
-    domain first."""
+    How wide the field has to be before that ghost stops reaching the layout -- measured on one 193 nm / NA 1.35
+    example (three 90 nm lines, 690x600 nm bbox), with the rule's floor and the 480 nm margin most node presets
+    carry. This is an example, not a survey of every node: old nodes with much larger kernels get a larger margin
+    from `margin_for` (tests/test_presets.py checks every node x case through `model_for`). The reference is the
+    same layout imaged with a padded boundary on a field four times the widest candidate. `field` is the shorter
+    field side (layout shorter side + 2 margins): the axis the rule has to bring to a kernel domain first."""
     kernel_nm = 8.0 * LAMBDA / NA                      # the optical interaction range the field has to hold
     polys = [rectangle(x - 45.0, -300.0, x + 45.0, 300.0) for x in (-300.0, 0.0, 300.0)]
     bbox = bbox_of(polys)
@@ -380,7 +382,7 @@ def check_margin_adequacy(pixel: float = 8.0) -> tuple[bool, str, str]:
     reference = padded_reference(polys, bbox, pixel, ref_margin, kernel_nm)
     floor = Recipe(Optics(), pixel, 0.0).margin_for(extent)        # what the rule falls back to
     preset = Recipe(Optics(), pixel, 480.0).margin_for(extent)     # what a node actually hands the engine
-    notes = {round(floor, 6): "margin_for floor", round(preset, 6): "node preset", ref_margin: "reference"}
+    notes = {round(floor, 6): "margin_for floor", round(preset, 6): "preset margin 480", ref_margin: "reference"}
 
     rows: list[tuple[str, ...]] = []
     measured: dict[str, float] = {}
@@ -390,9 +392,9 @@ def check_margin_adequacy(pixel: float = 8.0) -> tuple[bool, str, str]:
         note = notes.get(round(margin, 6), "")
         rows.append((f"{margin:.0f}", f"{field:.0f}", f"{field / kernel_nm:.2f}", f"{err:.2e}", note))
         measured[note or f"{margin:.0f}"] = err
-    preset_err, floor_err = measured["node preset"], measured["margin_for floor"]
+    preset_err, floor_err = measured["preset margin 480"], measured["margin_for floor"]
     ok = preset_err < 1e-2 and floor_err < 1e-2
-    detail = (f"preset {preset:.0f} nm (field {extent + 2 * preset:.0f} nm = "
+    detail = (f"193 nm / NA 1.35 example: preset {preset:.0f} nm (field {extent + 2 * preset:.0f} nm = "
               f"{(extent + 2 * preset) / kernel_nm:.2f} kernel domains) leaves {preset_err:.1e}; the rule's floor "
               f"{floor:.0f} nm leaves {floor_err:.1e}")
     header = ("margin", "short field", "field/kernel", "max |dI|", "note")

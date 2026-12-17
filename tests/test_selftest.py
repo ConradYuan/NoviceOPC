@@ -71,7 +71,7 @@ def test_both_measurements_report_a_table_and_a_verdict():
 
     ok, detail, table = check_margin_adequacy(pixel=16.0)
     assert ok and "note" in table and "preset" in detail
-    assert "margin_for floor" in table and "node preset" in table
+    assert "margin_for floor" in table and "preset margin 480" in table
 
 
 # ------------------------------------------------------------------------------------------------ defocus sign

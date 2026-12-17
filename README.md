@@ -163,7 +163,8 @@ noviceopc pw fixed.gds --node node_45 --layer 1:0 --assist-layer 5:2   # 扫描�
 
 两处故意不猜，三个命令一致：版图有多层时必须显式给 `--layer L[:D]`，版图文件必须显式给 `--node`——版图本身不带
 扫描机，猜错这两样会安静地做在错的东西上。`--stage rule|model|inverse`、`--sraf`、`--bias SPACE:NM` 属于 `opc`；
-`--quality draft|standard|high` 属于 `simulate`（默认 `high`，一次性出图不必省那点时间）。
+`--quality draft|standard|high` 属于 `simulate` 与 `pw`（`simulate` 默认 `high`，一次性出图不必省那点时间；
+`pw` 默认 `standard`，扫描更快）。
 
 **辅助图形（SRAF）**：`--sraf` 先按规则放辅助条（平行于自由空间足够的边、最多 `--sraf-max-bars` 根、首根距边
 `--sraf-distance`、宽 `--sraf-width`），再让主阶段在「掩模 + 条」上修正；放好后还会和主掩模一起成像，印出来的条
@@ -246,8 +247,10 @@ print(result.epe_before["rms"], "->", result.epe_after["rms"])
   「把版图整体 offset ±5%」的方式测，对孤立特征准确，对靠得很近的图形会把邻近效应一起算进斜率。
 - 预览场是周期边界，所以两轴场宽都要不小于一个核域：`margin_for` 按整体包围盒的**较短边**补足（`layout_extent`），
   节点预设的 `margin` 是默认下限——`opc` / `demo` / `simulate` / `pw` / GUI 都走 `Recipe.model_for(layout)` 这同一个入口。
-  `selftest` 的边距表实测：**节点预设的 480 nm（短边场 = 1.36 个核域）是精确的（3.5e-15）**；规则的下限（短边补到
-  一个核域，本例 272 nm）留 **0.22 %**；边距取 0 时折叠误差达 **56 %**。也就是说预设是保守的，下限只是「够用」，不是「精确」。
+  `tests/test_presets.py` 对 10 个节点 × 5 个案例断言 `model_for` 的网格两轴都 ≥ 核域；`selftest` 的边距表只在
+  **193 nm / NA 1.35 这一个例子**上扫边距：该例的 480 nm 预设边距（短边场 = 1.36 个核域）是精确的（3.5e-15）；
+  规则的下限（短边补到一个核域，本例 272 nm）留 **0.22 %**；边距取 0 时折叠误差达 **56 %**。核域更大的老节点
+  （如 `node_500` 的 9966 nm）由 `margin_for` 把 480 nm 抬到实际所需（隔离线约 4938 nm），并不是 480 nm 就够。
 
 ## 项目结构
 

@@ -23,7 +23,8 @@ class Profile:
 
     offsets: NDArray[np.float64]     # nm from the edge as drawn; positive = outwards, along the normal
     field: NDArray[np.float64]       # resist field along the cut
-    level: float                     # the resist prints where the field is >= level
+    level: float                     # exposure threshold: resist is exposed where field >= level
+                                     # (clear-field features are the dark < level side)
     delta_nm: float                  # where the mask edge sits now: the fragment's shift
     edge_nm: float | None            # offset of the level crossing nearest the drawn edge; None when there is none
     at_edge: float                   # field at the drawn edge (offset 0)
@@ -36,7 +37,11 @@ class Profile:
 
     @property
     def margin(self) -> float:
-        """Field at the drawn edge minus the threshold: positive means the edge as drawn is over-exposed."""
+        """Field at the drawn edge minus the threshold.
+
+        Positive means the drawn edge sits where the resist is exposed (field >= level); negative means it sits in the
+        unexposed side. Which way that moves the printed contour depends on the tone: a clear-field feature is the
+        unexposed (dark) side, a dark-field feature the exposed (bright) side."""
         return self.at_edge - self.level
 
 

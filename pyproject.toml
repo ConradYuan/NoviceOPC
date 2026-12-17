@@ -35,7 +35,6 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-plots = ["matplotlib>=3.8"]
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
 
 [project.urls]
@@ -59,7 +58,8 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 120
 target-version = "py310"
-# the vendored LithoMask kernel is kept byte-identical to upstream, so it is not linted
+# the vendored LithoMask kernel is kept identical to upstream apart from the documented clear_field_response()
+# normalisation, so it is not linted
 extend-exclude = ["src/noviceopc/kernel"]
 
 [tool.ruff.lint]
