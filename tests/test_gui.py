@@ -48,6 +48,14 @@ def _press(canvas, x, y, button=Qt.LeftButton, kind="MouseButtonPress"):
     getattr(canvas, "mousePressEvent" if kind == "MouseButtonPress" else "mouseMoveEvent")(ev)
 
 
+def _pump(seconds: float) -> None:
+    """Let queued work and timers (the render timer, the delayed re-anchor) run for `seconds`."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.01)
+
+
 def _grab_point(win, index):
     seg = win.canvas.view.to_screen(fragment_segments(win.canvas.engine.fl, win.canvas.engine.deltas))
     return seg[index].mean(axis=0)
@@ -522,6 +530,38 @@ def test_clicking_a_scanned_point_prints_the_canvas_at_that_defocus(win):
                                      Qt.NoModifier))
     assert win.params.sp_defocus.value() == pytest.approx(defocus)
     assert win.canvas.engine.imager.defocus_nm == pytest.approx(defocus)
+
+
+def test_a_clicked_point_keeps_one_process_after_the_reanchor_delay(win):
+    """A point on Bossung prints on the canvas with the threshold the curve used, even after REANCHOR_DELAY_MS: the
+    anchor is at nominal focus, so the delayed re-anchor must leave it where it was."""
+    from noviceopc.gui.panels.params import REANCHOR_DELAY_MS
+    from noviceopc.preview import cd_along, scan
+    from noviceopc.process import resist_threshold
+
+    case = win.case
+    result = scan(case.recipe, case.target(), doses=(1.0,), defocuses=(0.0, 40.0),
+                  quality=win.canvas.engine.quality)
+    point = next(p for p in result.points if p.defocus_nm == 40.0)
+    assert point.cd_nm is not None
+    view = win.process_window.view
+    view.set_scan(result)
+    view.grab()                                                    # painting records the hit points
+    dose, defocus, screen = next(hit for hit in view._hits if hit[1] == 40.0)
+    view.mousePressEvent(QMouseEvent(QMouseEvent.Type.MouseButtonPress, screen, screen, Qt.LeftButton, Qt.LeftButton,
+                                     Qt.NoModifier))
+    _pump(REANCHOR_DELAY_MS / 1000.0 + 0.25)                      # let the delayed re-anchor fire
+
+    nominal = case.recipe.threshold()
+    assert win.params.sp_defocus.value() == pytest.approx(40.0)
+    assert win.params.threshold() == pytest.approx(nominal, abs=1e-3)   # the spin box shows three decimals
+    assert resist_threshold(win.canvas.engine.pm) == pytest.approx(nominal)
+    win.reanchor()                                                # a late/manual re-anchor has to keep it too
+    assert resist_threshold(win.canvas.engine.pm) == pytest.approx(nominal)
+    win.canvas.render_now()
+    frame = win.canvas.frame
+    canvas_cd = cd_along(frame.aerial, frame.level, frame.grid, result.probe, case.recipe.tone)
+    assert canvas_cd == pytest.approx(point.cd_nm, abs=0.2)       # what the plot gave at z = +40 nm
 
 
 # ------------------------------------------------------------------------------------------------ assist layers

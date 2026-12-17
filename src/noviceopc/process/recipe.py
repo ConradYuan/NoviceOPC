@@ -55,7 +55,9 @@ _THRESHOLDS: dict[tuple, float] = {}
 
 def _threshold_key(recipe: Recipe) -> tuple:
     o = recipe.optics
-    return (o.wavelength, o.na, repr(o.source), o.n_image, o.defocus_nm, recipe.tone, recipe.anchor_cd,
+    # Defocus is deliberately absent: the anchored threshold is a resist property at nominal focus, while defocus is
+    # an imaging condition. Letting it in would make one scan point and the canvas use different thresholds.
+    return (o.wavelength, o.na, repr(o.source), o.n_image, recipe.tone, recipe.anchor_cd,
             recipe.anchor_shape, recipe.pixel)
 
 
@@ -82,13 +84,15 @@ class Recipe:
         return max(self.margin, 0.5 * (self.optics.kernel_nm - extent))
 
     def threshold(self) -> float:
-        """The anchored threshold: an isolated `anchor_cd` feature prints at its drawn size.
+        """The anchored threshold at nominal focus: an isolated `anchor_cd` feature prints at its drawn size.
 
         Cached, because the anchor simulation costs 0.4-4 s and the answer never changes. It is always computed with a
-        fresh imager at full SOCS energy, so the preview quality tier does not leak into the process."""
+        fresh imager at defocus 0 and full SOCS energy: defocus changes only the imaging phase, so the canvas, `scan()`
+        and `pw` share one threshold at every focus, and the preview quality tier does not leak into the process."""
         key = _threshold_key(self)
         if key not in _THRESHOLDS:
-            _THRESHOLDS[key] = anchor_threshold(self.imager(), self.anchor_cd, self.tone, self.anchor_shape, self.pixel)
+            nominal = replace(self.optics, defocus_nm=0.0).imager()
+            _THRESHOLDS[key] = anchor_threshold(nominal, self.anchor_cd, self.tone, self.anchor_shape, self.pixel)
         return _THRESHOLDS[key]
 
     def is_anchored(self) -> bool:

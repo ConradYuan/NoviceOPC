@@ -560,11 +560,16 @@ class MainWindow(QMainWindow):
 
     def on_optics_edited(self) -> None:
         eng = self._eng()
-        eng.set_imager(self.params.optics().imager())
+        before = Optics.of(eng.imager)
+        after = self.params.optics()
+        eng.set_imager(after.imager())
         self.params.sync_readouts(eng)
         self.params.show_node(node_matching(eng.imager))     # the optics no longer match any preset: say so
         self.canvas.request_render()
-        self.params.schedule_reanchor()
+        if (after.wavelength, after.na, after.n_image, repr(after.source)) != (
+                before.wavelength, before.na, before.n_image, repr(before.source)):
+            # Focus alone changes the imaging phase, not the anchored threshold: no point re-running the anchor for it.
+            self.params.schedule_reanchor()
         self._sync_window()
 
     def on_threshold_edited(self, value: float) -> None:
@@ -575,14 +580,19 @@ class MainWindow(QMainWindow):
     def reanchor(self) -> None:
         self.params.cancel_reanchor()
         self.statusBar().showMessage(tr("param.anchoring"))
-        self.params.set_threshold(self._recipe().threshold())     # fires on_threshold_edited
+        value = self._recipe().threshold()
+        self.params.set_threshold(value)                        # updates the form; emits its rounded display value
+        self._eng().set_resist(ConstantThreshold(value))        # keep the engine on the exact anchor, not the display
+        self._sync_window()
+        self.canvas.request_render()
         self.statusBar().clearMessage()
 
     def apply_defocus(self, dose: float, defocus_nm: float) -> None:
         """Print what is on screen at the focus of a scanned point, so the plot and the canvas show one condition.
 
-        Only the focus is applied. Dose in the scan means "the same process, exposed a little more or less", which the
-        threshold would have to be scaled for -- and re-anchoring it for the new focus would undo that immediately."""
+        Only the focus is applied. The threshold is anchored at nominal focus (see `Recipe.threshold`), so the canvas
+        prints with the same resist threshold the Bossung curve was measured with at that defocus. Dose is not applied:
+        the scan models it as threshold / dose, which the parameter form does not express."""
         self.params.sp_defocus.setValue(float(np.clip(defocus_nm, -MAX_DEFOCUS, MAX_DEFOCUS)))
         self.statusBar().showMessage(tr("msg.defocus_applied").format(defocus=defocus_nm, dose=dose), 5000)
 

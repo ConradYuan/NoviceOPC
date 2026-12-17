@@ -134,8 +134,8 @@ class ParamsPanel(QWidget):
         self.cmb_node.setEnabled(on)
 
     def schedule_reanchor(self) -> None:
-        """The anchored threshold is only valid for the optics it was computed with, so re-anchor once typing
-        settles."""
+        """The anchored threshold is only valid for the optics it was computed with -- focus excepted, since the anchor
+        is defined at nominal focus -- so re-anchor once typing settles."""
         self._timer.start()
 
     def cancel_reanchor(self) -> None:

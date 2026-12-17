@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -46,6 +47,17 @@ def test_threshold_cache_is_reused():
     first = case.recipe.threshold()
     assert case.recipe.is_anchored()
     assert case.recipe.threshold() == first
+
+
+def test_the_anchored_threshold_is_defined_at_nominal_focus():
+    """Defocus is an imaging condition, not a resist setting: anchoring it at the current focus makes one scan point
+    and the canvas disagree, so the anchor must ignore it."""
+    case = process.case_by_key("isolated_line")
+    nominal = case.recipe.threshold()
+    defocused = replace(case.recipe, optics=replace(case.recipe.optics, defocus_nm=60.0))
+    assert defocused.threshold() == nominal
+    assert defocused.is_anchored()
+    assert process.resist_threshold(defocused.process_model()) == nominal
 
 
 def test_unknown_case_raises():

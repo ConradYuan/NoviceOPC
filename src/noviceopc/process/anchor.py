@@ -31,7 +31,10 @@ def _fft_friendly(n: int) -> int:
 def anchor_threshold(imager: Imager, cd: float, tone: str = "clear_field", shape: str = "line",
                      pixel: float = 8.0) -> float:
     """The constant threshold at which an ISOLATED `cd`-wide line (shape='line') or `cd` x `cd` hole (shape='hole')
-    prints at its drawn size."""
+    prints at its drawn size.
+
+    Pass an imager at nominal focus (defocus_nm=0), as `Recipe.threshold` does: the threshold describes the resist, so
+    a defocused imager here would fold the focus into a number that is supposed to be independent of it."""
     kernel_nm = imager.kernel_nm or 8.0 * imager.wavelength / imager.na
     pad = 2 * (max(8, int(round(kernel_nm / pixel))) // 2)        # the anchor image is taken with the padded boundary
     width = cd + kernel_nm

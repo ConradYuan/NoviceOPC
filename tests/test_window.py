@@ -4,11 +4,25 @@ The physics can be checked without a reference tool: dose must thin the printed 
 symmetrically (a real mask gives I(+z) == I(-z)), and MEEF must be above one because the print amplifies mask errors."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
-from noviceopc.preview import STANDARD, Point, Probe, Scan, Spec, cd_along, default_probe, drawn_cd, mef, scan
+from noviceopc.preview import (
+    STANDARD,
+    Point,
+    Probe,
+    Scan,
+    Spec,
+    cd_along,
+    default_probe,
+    drawn_cd,
+    engine_for,
+    mef,
+    scan,
+)
 from noviceopc.preview.window import near
-from noviceopc.process import case_by_key
+from noviceopc.process import case_by_key, resist_threshold
 
 DOSES = (0.96, 1.00, 1.04)
 FOCUS = (-25.0, 0.0, 25.0)
@@ -165,3 +179,20 @@ def test_assist_bars_are_in_the_mask_but_are_not_the_target():
     mef_bar = mef(case.recipe, target, quality=STANDARD, delta_nm=5.0, assists=[bar])
     assert mef_bar is not None and mef_bare is not None
     assert mef_bar != pytest.approx(mef_bare, abs=1e-3)     # the bar changes the amplification, so MEEF moves
+
+
+def test_a_defocused_scan_point_and_the_canvas_share_one_threshold():
+    """The Bossung curve is measured with the nominal-focus anchor; printing the canvas at that defocus has to use
+    that same anchor and measure the same CD, or clicking a point would show a different process."""
+    case = case_by_key("dense_lines")
+    result = scan(case.recipe, case.target(), doses=(1.0,), defocuses=(0.0, 60.0), quality=STANDARD)
+    point = next(p for p in result.points if p.defocus_nm == 60.0)
+    assert point.cd_nm is not None
+
+    defocused = replace(case.recipe, optics=replace(case.recipe.optics, defocus_nm=60.0))
+    engine = engine_for(case.target(), defocused, STANDARD)
+    frame = engine.render()
+    assert resist_threshold(engine.pm) == pytest.approx(case.recipe.threshold())
+    assert frame.level == pytest.approx(case.recipe.threshold())
+    canvas_cd = cd_along(frame.aerial, frame.level, frame.grid, result.probe, case.recipe.tone)
+    assert canvas_cd == pytest.approx(point.cd_nm, abs=0.2)

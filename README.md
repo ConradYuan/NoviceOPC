@@ -219,7 +219,7 @@ print(result.epe_before["rms"], "->", result.epe_after["rms"])
 
 - **成像**：标量 Abbe 部分相干成像。Hopkins 交叉传递系数（TCC）做 SOCS 核分解，预览时按质量档位只保留能量占比前几的核。
 - **清场归一化**：对 vendor 内核做了唯一一处改动——`Imager.image_from_transmission()` 除以 `clear_field_response()`。实空间核被裁剪到小于核域的网格时清场响应会掉到 0.98（193 nm / NA 1.35），除以它恢复 TCC(0,0)=1，且不增加 FFT。
-- **光刻胶**：恒定阈值（CTR）。阈值由「孤立线按画出来的尺寸印出来」锚定，锚定场按核域定尺寸——vendor 的 `ProcessModel.anchored` 固定用 2 µm 方阵，比 i 线 / g 线的核域（8λ/NA，5–10 µm）还窄，核会折回到锚定图形上，250 nm KrF 线因此得到 0.2578 而不是 0.2724。
+- **光刻胶**：恒定阈值（CTR）。阈值由「孤立线按画出来的尺寸印出来」锚定，锚定场按核域定尺寸——vendor 的 `ProcessModel.anchored` 固定用 2 µm 方阵，比 i 线 / g 线的核域（8λ/NA，5–10 µm）还窄，核会折回到锚定图形上，250 nm KrF 线因此得到 0.2578 而不是 0.2724。锚定在**名义焦面**做，离焦只改成像相位、不改变阈值，所以工艺窗口每个离焦点和画布用同一个阈值。
 - **修正**：边缘碎片化 + EPE 反馈；`FragmentedLayout.build(deltas)` 就是拖边预览的钩子。内核里还预留了 MRC、SRAF、ILT 的接口。
 
 ### 已知局限

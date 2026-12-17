@@ -256,10 +256,11 @@ def scan(recipe: Recipe, target: Sequence[Polygon], doses: Iterable[float] = DEF
          quality: Quality = STANDARD, tol_pct: float = 10.0, assists: Sequence[Polygon] = ()) -> Scan:
     """Measure the printed CD over the dose x defocus grid.
 
-    The resist threshold is the anchored one, so a dose of 1.0 is exactly the process the rest of the tool uses. The
-    CD spec is centered on the printed CD at nominal dose and focus, not on the drawn width: that is the number the
-    process actually holds. `assists` are part of the mask but never part of the target, so they cannot move the probe
-    or the drawn width."""
+    The resist threshold is the anchored one at nominal focus, so a dose of 1.0 is exactly the process the rest of the
+    tool uses, and defocus moves only the imaging phase: every point of the curve uses the same threshold as the canvas
+    at that defocus. The CD spec is centered on the printed CD at nominal dose and focus, not on the drawn width: that
+    is the number the process actually holds. `assists` are part of the mask but never part of the target, so they
+    cannot move the probe or the drawn width."""
     target = list(target)
     if not target:
         raise ValueError("nothing to scan")
