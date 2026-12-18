@@ -5,7 +5,17 @@ from collections.abc import Sequence
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPen, QWheelEvent
+from PySide6.QtGui import (
+    QColor,
+    QFontMetrics,
+    QImage,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import QWidget
 
 from ..kernel.geometry import Polygon
@@ -212,13 +222,12 @@ class PreviewCanvas(QWidget):
         if self.ghost:
             p.setPen(QPen(GHOST_COLOR, 1.2, Qt.PenStyle.DashDotLine))
             p.drawPath(self._path(self.ghost))
-            p.setPen(GHOST_COLOR)
-            p.drawText(QPointF(10.0, 18.0), tr("canvas.ghost"))
+            self._paint_label(p, QPointF(8.0, 6.0), tr("canvas.ghost"), GHOST_COLOR)
         if eng.assists:
             # The bars are part of the mask, so they are drawn as the mask; this only says how many of those shapes
             # are not something the user can drag or measure.
-            p.setPen(QColor(255, 200, 120))
-            p.drawText(QPointF(10.0, self.height() - 10.0), tr("canvas.assists").format(n=len(eng.assists)))
+            self._paint_label(p, QPointF(8.0, self.height() - 26.0),
+                              tr("canvas.assists").format(n=len(eng.assists)), QColor(255, 200, 120))
         if self._draw_start is not None and self._draw_now is not None:
             a, b = self.view.to_screen(self._draw_start), self.view.to_screen(self._draw_now)
             p.setPen(QPen(QColor(255, 255, 255), 1.2, Qt.PenStyle.DashLine))
@@ -227,6 +236,28 @@ class PreviewCanvas(QWidget):
             p.fillRect(self.rect(), QColor(12, 14, 20, 170))
             p.setPen(QColor(235, 240, 250))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.busy_text)
+
+    def _label_box(self, metrics: QFontMetrics, text: str, at: QPointF) -> QRectF:
+        """Where a caption goes: as wide as its text, and never outside the canvas."""
+        width = metrics.horizontalAdvance(text) + 12.0
+        height = metrics.height() + 4.0
+        left = min(max(at.x(), 4.0), max(4.0, self.width() - width - 4.0))
+        top = min(max(at.y(), 4.0), max(4.0, self.height() - height - 4.0))
+        return QRectF(left, top, width, height)
+
+    def _paint_label(self, p: QPainter, at: QPointF, text: str, color: QColor) -> None:
+        """Draw a caption on a dark pill, kept inside the canvas.
+
+        The aerial image behind it runs from near black to near white, so text drawn straight onto it vanishes on a
+        bright field -- a white caption over a bright field was unreadable. The clamp also keeps the caption on screen
+        when the edge it belongs to sits at the border."""
+        box = self._label_box(p.fontMetrics(), text, at)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(12, 14, 20, 205))
+        p.drawRoundedRect(box, 4.0, 4.0)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(color)
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
     def _paint_handles(self, p: QPainter, eng: PreviewEngine, frame: Frame) -> None:
         seg = self.view.to_screen(fragment_segments(eng.fl, eng.deltas))
@@ -240,8 +271,7 @@ class PreviewCanvas(QWidget):
         if self.selected is not None:
             mid = seg[self.selected].mean(axis=0)
             text = f"{eng.deltas[self.selected]:+.1f} nm  EPE {epe[self.selected]:+.2f} nm"
-            p.setPen(QColor(255, 255, 255))
-            p.drawText(QPointF(mid[0] + 8.0, mid[1] - 8.0), text)
+            self._paint_label(p, QPointF(mid[0] + 10.0, mid[1] - 24.0), text, QColor(255, 255, 255))
 
     # ------------------------------------------------------------------ interaction
     def _pick(self, pos) -> int | None:

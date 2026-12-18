@@ -89,17 +89,22 @@ class ProfileView(QWidget):
         def py(value: float) -> float:
             return rect.bottom() - value / top * rect.height()
 
-        self._paint_printed(painter, profile, rect, px, py, text)
+        self._paint_printed(painter, profile, rect, px, py)
         self._paint_y_scale(painter, rect, py, top, profile.level, text, faint)
+        painter.setPen(QPen(FIELD_COLOR, 1.8))
+        painter.drawPolyline(QPolygonF([QPointF(px(float(o)), py(float(v)))
+                                        for o, v in zip(profile.offsets, profile.field, strict=True)]))
+
+        # Everything from here down is annotation, drawn after the curve: a caption drawn first was painted over by
+        # the field wherever the two crossed.
         painter.setPen(QPen(QColor(text.red(), text.green(), text.blue(), 150), 1.0, Qt.PenStyle.DashLine))
         painter.drawLine(QPointF(rect.left(), py(profile.level)), QPointF(rect.right(), py(profile.level)))
         label = tr("insp.level").format(level=profile.level)
         self._paint_boxed(painter, QPointF(rect.left() + 6.0, py(profile.level)), label, text,
                           Qt.AlignmentFlag.AlignLeft)
-
-        painter.setPen(QPen(FIELD_COLOR, 1.8))
-        painter.drawPolyline(QPolygonF([QPointF(px(float(o)), py(float(v)))
-                                        for o, v in zip(profile.offsets, profile.field, strict=True)]))
+        caption = tr("insp.printed")
+        self._paint_boxed(painter, QPointF(rect.right() - painter.fontMetrics().horizontalAdvance(caption) - 12.0,
+                                           rect.top() + 12.0), caption, text, Qt.AlignmentFlag.AlignLeft)
 
         taken: list[tuple[float, float]] = []
         self._paint_edge(painter, rect, px, 0.0, DRAWN_EDGE, tr("insp.edge_drawn"), Qt.PenStyle.SolidLine, taken)
@@ -145,7 +150,7 @@ class ProfileView(QWidget):
             painter.drawText(QRectF(rect.left() - 38.0, y - 7.0, 34.0, 14.0),
                              Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{value:.2f}")
 
-    def _paint_printed(self, painter: QPainter, profile: Profile, rect: QRectF, px, py, text: QColor) -> None:
+    def _paint_printed(self, painter: QPainter, profile: Profile, rect: QRectF, px, py) -> None:
         """Shade where the feature prints: below the threshold on a clear field, above it on a dark one."""
         inside = profile.field < profile.level if self.tone == "clear_field" else profile.field >= profile.level
         edges = np.flatnonzero(np.diff(np.concatenate(([0], inside.astype(np.int8), [0]))))
@@ -155,9 +160,6 @@ class ProfileView(QWidget):
             a, b = float(profile.offsets[start]), float(profile.offsets[min(stop, len(profile.offsets) - 1)])
             painter.drawRect(QRectF(px(a), rect.top(), max(1.0, px(b) - px(a)), rect.height()))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(text)
-        painter.drawText(QRectF(rect.right() - 150.0, rect.top() + 3.0, 146.0, 13.0),
-                         Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, tr("insp.printed"))
 
     def _paint_edge(self, painter: QPainter, rect: QRectF, px, offset: float, color: QColor, label: str,
                     style: Qt.PenStyle, taken: list[tuple[float, float]]) -> None:

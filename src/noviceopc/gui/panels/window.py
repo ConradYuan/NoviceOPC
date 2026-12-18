@@ -374,6 +374,7 @@ class WindowPanel(QWidget):
         self.sp_tol.setValue(10.0)
         self.lbl_quality = QLabel(self)
         self.cmb_quality = QComboBox(self)
+        self.cmb_quality.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)   # widest item, not the first
         for name in TIERS:
             self.cmb_quality.addItem(name, name)
         self.cmb_quality.setCurrentIndex(list(TIERS).index("standard"))
@@ -396,6 +397,7 @@ class WindowPanel(QWidget):
         self.txt = QTextBrowser(self)
         self.txt.setLineWrapMode(QTextBrowser.LineWrapMode.NoWrap)
         self.txt.setMaximumHeight(172)
+        self.txt.setVisible(False)          # the numbers only exist after a scan: an empty box only says "nothing here"
         layout = QVBoxLayout(self)
         layout.addLayout(grid)
         layout.addWidget(self.btn_scan)
@@ -448,6 +450,7 @@ class WindowPanel(QWidget):
         self.view.set_scan(self.scan)
         self.lbl_status.setText("")
         self.txt.setHtml(self._metrics())
+        self.txt.setVisible(True)
 
     def _metrics(self) -> str:
         if self.scan is None:
@@ -479,6 +482,7 @@ class WindowPanel(QWidget):
         if not self.busy:
             self.lbl_status.setText("" if self.scan else tr("win.hint"))
         self.view.update()
+        self.txt.setVisible(self.scan is not None)
         if self.scan is not None:
             self.txt.setHtml(self._metrics())
 

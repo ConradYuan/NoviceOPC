@@ -317,6 +317,7 @@ def test_process_window_tab_scans_and_draws(win):
     assert not panel.busy
     assert panel.scan is not None and panel.mef is not None
     assert panel.view.scan is panel.scan
+    assert not panel.txt.isHidden()                              # the numbers appear with the curves, not before
     report = panel.txt.toPlainText()
     assert "MEEF" in report and "DOF" in report.upper() or "焦深" in report
     assert panel.view.grab().width() > 0                       # the curves painted without a crash
@@ -381,6 +382,35 @@ def test_window_chart_draws_a_gap_as_a_gap(win):
 
     win.process_window.view.set_scan(result)
     assert win.process_window.view.grab().width() > 0        # both blocks painted, nothing thrown
+
+
+# ---------------------------------------------------------------------------------------- display details
+def test_the_window_tab_shows_no_empty_numbers_before_a_scan(win):
+    """The metrics view used to sit under the plot as an empty box until the first scan: nothing in it, 172 px tall."""
+    panel = win.process_window
+    assert panel.scan is None
+    assert panel.txt.isHidden()
+
+
+def test_a_canvas_caption_never_leaves_the_picture(win):
+    """The selected fragment's readout is drawn beside its edge, and that edge can sit at the border of the canvas."""
+    canvas = win.canvas
+    canvas.resize(400, 280)
+    metrics = canvas.fontMetrics()
+    for at in (QPointF(-50.0, -50.0), QPointF(4000.0, 4000.0), QPointF(380.0, 270.0), QPointF(10.0, 10.0)):
+        box = canvas._label_box(metrics, "+0.0 nm  EPE -13.92 nm", at)
+        assert canvas.rect().contains(box.toRect())
+
+
+def test_the_quality_box_fits_its_widest_item(win):
+    """The default size policy sized the box for the item shown first, so English "Standard" came out as "Stanc"."""
+    for lang in ("zh", "en"):
+        win.cmb_language.setCurrentIndex(win.cmb_language.findData(lang))
+        QApplication.processEvents()
+        widest = max(win.cmb_quality.fontMetrics().horizontalAdvance(win.cmb_quality.itemText(i))
+                     for i in range(win.cmb_quality.count()))
+        assert win.cmb_quality.sizeHint().width() > widest
+    win.cmb_language.setCurrentIndex(win.cmb_language.findData("zh"))
 
 
 # ---------------------------------------------------------------------------------------- the panel registry

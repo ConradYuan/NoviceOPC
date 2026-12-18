@@ -1,8 +1,8 @@
 """The Guide tab: six steps through the physics, each with a button that performs it."""
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QLabel, QPushButton, QTextBrowser, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ..content import STEPS
 from ..i18n import language, tr
@@ -19,8 +19,11 @@ class GuidePanel(QWidget):
         lay = QVBoxLayout(self)
         self.lbl_step = QLabel(self)
         self.lbl_step.setStyleSheet("font-weight: 600;")
-        self.txt_body = QTextBrowser(self)
-        self.txt_body.setOpenExternalLinks(False)
+        # A wrapped label rather than a text view: a step is three sentences, and a view that fills the tab showed
+        # them in a box four times their height. Plain text on purpose -- the bodies are sentences, not markup.
+        self.txt_body = QLabel(self)
+        self.txt_body.setWordWrap(True)
+        self.txt_body.setTextFormat(Qt.TextFormat.PlainText)
         self.btn_do = QPushButton(self)
         self.btn_prev = QPushButton(self)
         self.btn_next = QPushButton(self)
@@ -28,10 +31,11 @@ class GuidePanel(QWidget):
         self.btn_prev.clicked.connect(lambda: self.goto(self.index - 1))
         self.btn_next.clicked.connect(lambda: self.goto(self.index + 1))
         lay.addWidget(self.lbl_step)
-        lay.addWidget(self.txt_body, 1)
+        lay.addWidget(self.txt_body)
         lay.addWidget(self.btn_do)
         lay.addWidget(self.btn_prev)
         lay.addWidget(self.btn_next)
+        lay.addStretch(1)          # the buttons sit under the text; the rest of the tab is simply empty
 
     def goto(self, index: int) -> None:
         self.index = min(max(index, 0), len(STEPS) - 1)
@@ -45,7 +49,7 @@ class GuidePanel(QWidget):
         step = STEPS[self.index]
         counter = tr("guide.step").format(n=self.index + 1, total=len(STEPS))
         self.lbl_step.setText(f"{step.title[lang]}    ({counter})")
-        self.txt_body.setHtml(step.body[lang])
+        self.txt_body.setText(step.body[lang])
         self.btn_do.setText(step.action[lang])
         self.btn_prev.setText(tr("guide.prev"))
         self.btn_next.setText(tr("guide.next"))

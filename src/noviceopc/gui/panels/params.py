@@ -46,6 +46,7 @@ from .source_view import SourceView
 SOURCE_KINDS = KINDS
 REANCHOR_DELAY_MS = 600        # how long to wait after the last optics edit before re-anchoring the threshold
 PIXEL_SETTLE_MS = 500          # freeform painting: re-image once the brush has been still for this long
+FORM_WIDTH = 520               # the form stops here instead of stretching a four-digit number across the tab
 
 FIELD_LABELS = {
     "sigma": "param.sigma",
@@ -85,7 +86,11 @@ class ParamsPanel(QWidget):
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        # The form keeps a readable width at the top left of the tab. Stretched across the whole dock, a value sat
+        # 700 px away from its label and the pupil preview floated in a wide empty row.
+        scroll.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         host = QWidget(scroll)
+        host.setMaximumWidth(FORM_WIDTH)
         form = QFormLayout(host)
         form.setContentsMargins(8, 8, 8, 8)
         scroll.setWidget(host)

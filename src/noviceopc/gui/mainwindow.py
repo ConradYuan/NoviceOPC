@@ -196,6 +196,9 @@ class MainWindow(QMainWindow):
         self.lbl_quality = QLabel(self)
         bar.addWidget(self.lbl_quality)
         self.cmb_quality = QComboBox(self)
+        # Size to the widest item, not to the first one shown: the default policy sized the box for "draft" and then
+        # clipped "standard" to "Stanc" once the items were translated.
+        self.cmb_quality.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         for name in TIERS:
             self.cmb_quality.addItem(name, name)
         self.cmb_quality.setCurrentIndex(list(TIERS).index("standard"))
