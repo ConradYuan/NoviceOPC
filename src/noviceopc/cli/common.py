@@ -6,13 +6,15 @@ the wrong geometry in one place: a file with several layers needs ``--layer``, a
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..kernel.geometry import Polygon
 from ..kernel.optics import Source
 from ..process import CASES, NODES, Recipe, case_by_key, node_by_key
 from ..process.layout_io import Layer, layers_of, read_polygons
+from ..process.source import KINDS, parse_spec
+from ..process.source import source_text as describe_source
 
 
 class Usage(Exception):
@@ -43,9 +45,8 @@ def parse_layer(text: str) -> Layer:
 
 
 def source_text(source: Source) -> str:
-    if source.kind == "conventional":
-        return f"conventional sigma {source.sigma:g}"
-    return f"{source.kind} sigma {source.sigma_in:g}-{source.sigma_out:g}"
+    """One-line description of the illumination, including the extended source kinds of `process.source`."""
+    return describe_source(source)
 
 
 def jsonable(value: object) -> object:
@@ -87,6 +88,9 @@ def add_process(ap: argparse.ArgumentParser) -> None:
                     help="mask tone; default is the case's, or clear_field for a file")
     ap.add_argument("--anchor-shape", choices=("line", "hole"),
                     help="the feature the resist threshold is anchored on; default as for --tone")
+    ap.add_argument("--source", metavar="SPEC",
+                    help="override the illumination: KIND[:key=value,...], e.g. "
+                         "quasar:sigma_in=0.6,sigma_out=0.9,opening=30,rotate=45. Kinds: " + ", ".join(KINDS))
 
 
 def load(args: argparse.Namespace) -> Layout:
@@ -118,7 +122,8 @@ def load(args: argparse.Namespace) -> Layout:
         recipe = Recipe(node.optics if node else base.optics, node.pixel if node else base.pixel,
                         node.margin if node else base.margin, args.tone or base.tone,
                         node.anchor_cd if node else base.anchor_cd, args.anchor_shape or base.anchor_shape)
-        return Layout(target, recipe, labels, source, case.key, node.key if node else None)
+        return _with_source(Layout(target, recipe, labels, source, case.key, node.key if node else None),
+                            getattr(args, "source", None))
 
     path = Path(args.input)
     if node is None:
@@ -126,8 +131,21 @@ def load(args: argparse.Namespace) -> Layout:
     selected, assists, chosen, assist_keys = read_layout(path, args.layer, getattr(args, "assist_layer", None))
     recipe = Recipe(node.optics, node.pixel, node.margin, args.tone or "clear_field", node.anchor_cd,
                     args.anchor_shape or "line")
-    return Layout(selected, recipe, [f"layer {k[0]}:{k[1]}" for k in chosen], str(path), None, node.key,
-                  tuple(chosen), assists, tuple(assist_keys))
+    return _with_source(Layout(selected, recipe, [f"layer {k[0]}:{k[1]}" for k in chosen], str(path), None,
+                               node.key, tuple(chosen), assists, tuple(assist_keys)),
+                        getattr(args, "source", None))
+
+
+def _with_source(layout: Layout, spec: str | None) -> Layout:
+    """Apply ``--source`` to a resolved layout: one parse, after the case/node defaults are in place."""
+    if not spec:
+        return layout
+    try:
+        source = parse_spec(spec)
+    except ValueError as exc:
+        raise Usage(f"--source: {exc}") from exc
+    recipe = replace(layout.recipe, optics=replace(layout.recipe.optics, source=source))
+    return replace(layout, recipe=recipe)
 
 
 def read_layout(path: str | Path, wanted: list[Layer] | None = None,

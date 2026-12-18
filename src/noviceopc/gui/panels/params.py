@@ -1,19 +1,46 @@
-"""The Parameters tab: scanner optics, illumination, sampling readouts, the resist threshold and the node presets.
+"""The Parameters tab: scanner optics, illumination (shape + preview), sampling readouts, the resist threshold and
+the node presets.
 
 The widgets are the source of truth for what the user typed; the window pushes an engine's state into them with
-:meth:`sync` and applies what they say back onto the engine when a signal fires."""
+:meth:`sync` and applies what they say back onto the engine when a signal fires. The source form shows only the
+parameters the selected illumination kind reads (the list is `process.source.KIND_FIELDS`, shared with anything else
+that has to agree) and updates the pupil-plane preview as the numbers move."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QFormLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QFrame,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
 
-from ...kernel.optics import Source
 from ...preview import PreviewEngine
 from ...process import NODES, Node, Optics, node_matching, resist_threshold
+from ...process.source import KIND_DEFAULTS, KIND_FIELDS, KINDS, PIXEL_N, Source, as_source, default_pixels
 from ..i18n import language, tr
+from .source_view import SourceView
 
-SOURCE_KINDS = ("conventional", "annular", "dipole", "quasar")
+SOURCE_KINDS = KINDS
 REANCHOR_DELAY_MS = 600        # how long to wait after the last optics edit before re-anchoring the threshold
+
+FIELD_LABELS = {
+    "sigma": "param.sigma",
+    "sigma_in": "param.sigma_in",
+    "sigma_out": "param.sigma_out",
+    "opening_deg": "param.opening",
+    "orientation": "param.orientation",
+    "rotate_deg": "param.rotate",
+    "poles": "param.poles",
+    "center_sigma": "param.center_sigma",
+    "aspect": "param.aspect",
+}
 
 
 def _spin(parent: QWidget, lo: float, hi: float, step: float, decimals: int) -> QDoubleSpinBox:
@@ -35,7 +62,16 @@ class ParamsPanel(QWidget):
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        form = QFormLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        host = QWidget(scroll)
+        form = QFormLayout(host)
+        form.setContentsMargins(8, 8, 8, 8)
+        scroll.setWidget(host)
+        outer.addWidget(scroll)
         self._labels: dict[str, QLabel] = {}
 
         self.cmb_node = QComboBox(self)
@@ -47,8 +83,27 @@ class ParamsPanel(QWidget):
         self.cmb_source = QComboBox(self)
         for kind in SOURCE_KINDS:
             self.cmb_source.addItem(kind, kind)
+        self.sp_sigma = _spin(self, 0.0, 1.0, 0.01, 3)
         self.sp_sigma_in = _spin(self, 0.0, 1.0, 0.01, 3)
         self.sp_sigma_out = _spin(self, 0.0, 1.0, 0.01, 3)
+        self.sp_opening = _spin(self, 1.0, 360.0, 5.0, 1)
+        self.sp_rotate = _spin(self, 0.0, 360.0, 5.0, 1)
+        self.cmb_orientation = QComboBox(self)
+        self.cmb_orientation.addItem("", "x")
+        self.cmb_orientation.addItem("", "y")
+        self.sp_poles = QSpinBox(self)
+        self.sp_poles.setRange(2, 16)
+        self.sp_poles.setValue(4)
+        self.sp_poles.setKeyboardTracking(False)
+        self.sp_center = _spin(self, 0.0, 1.0, 0.01, 3)
+        self.sp_aspect = _spin(self, 0.1, 1.0, 0.05, 2)
+        self.sp_sigma.setValue(0.5)
+        self.sp_sigma_in.setValue(0.5)
+        self.sp_sigma_out.setValue(0.8)
+        self.sp_opening.setValue(30.0)
+        self.sp_rotate.setValue(0.0)
+        self.sp_center.setValue(0.0)
+        self.sp_aspect.setValue(1.0)
         self.sp_n_image = _spin(self, 1.0, 2.0, 0.01, 2)
         self.sp_defocus = _spin(self, -300.0, 300.0, 5.0, 1)
         self.sp_threshold = _spin(self, 0.02, 0.98, 0.01, 3)
@@ -56,21 +111,58 @@ class ParamsPanel(QWidget):
         self.lbl_pixel = QLabel(self)
         self.lbl_margin = QLabel(self)
         self.btn_reanchor = QPushButton(self)
+        self.source_view = SourceView(self)
+        self.lbl_source_note = QLabel(self)
+        self.lbl_source_note.setWordWrap(True)
+        self.lbl_pixel_note = QLabel(self)
+        self.lbl_pixel_note.setWordWrap(True)
+        self._pixels: tuple[float, ...] = default_pixels()
 
-        rows = [("node", self.cmb_node), ("wavelength", self.sp_wavelength), ("na", self.sp_na),
-                ("source", self.cmb_source), ("sigma_in", self.sp_sigma_in), ("sigma_out", self.sp_sigma_out),
-                ("n_image", self.sp_n_image), ("defocus", self.sp_defocus), ("threshold", self.sp_threshold),
-                ("pitch", self.lbl_pitch), ("pixel", self.lbl_pixel), ("margin", self.lbl_margin)]
-        for key, widget in rows:
+        self._field_widgets: dict[str, QWidget] = {
+            "sigma": self.sp_sigma,
+            "sigma_in": self.sp_sigma_in,
+            "sigma_out": self.sp_sigma_out,
+            "opening_deg": self.sp_opening,
+            "orientation": self.cmb_orientation,
+            "rotate_deg": self.sp_rotate,
+            "poles": self.sp_poles,
+            "center_sigma": self.sp_center,
+            "aspect": self.sp_aspect,
+        }
+
+        def add(key: str, widget: QWidget) -> None:
             label = QLabel(self)
             self._labels[key] = label
             form.addRow(label, widget)
+
+        add("node", self.cmb_node)
+        add("wavelength", self.sp_wavelength)
+        add("na", self.sp_na)
+        add("source", self.cmb_source)
+        form.addRow(self.source_view)
+        form.addRow(self.lbl_source_note)
+        form.addRow(self.lbl_pixel_note)
+        for field in FIELD_LABELS:
+            add(field, self._field_widgets[field])
+        add("n_image", self.sp_n_image)
+        add("defocus", self.sp_defocus)
+        add("threshold", self.sp_threshold)
+        add("pitch", self.lbl_pitch)
+        add("pixel", self.lbl_pixel)
+        add("margin", self.lbl_margin)
         form.addRow(self.btn_reanchor)
 
-        for w in (self.sp_wavelength, self.sp_na, self.sp_sigma_in, self.sp_sigma_out, self.sp_n_image,
-                  self.sp_defocus):
-            w.valueChanged.connect(lambda _v: self.opticsEdited.emit())
-        self.cmb_source.currentIndexChanged.connect(lambda _i: self.opticsEdited.emit())
+        for w in (self.sp_wavelength, self.sp_na, self.sp_opening, self.sp_rotate, self.sp_center,
+                  self.sp_aspect, self.sp_n_image, self.sp_defocus):
+            w.valueChanged.connect(lambda _v: self._on_any_edited())
+        self.sp_poles.valueChanged.connect(lambda _v: self._on_any_edited())
+        self.sp_sigma.valueChanged.connect(lambda _v: self._on_any_edited())
+        self.sp_sigma_in.valueChanged.connect(self._on_sigma_in)
+        self.sp_sigma_out.valueChanged.connect(self._on_sigma_out)
+        self.cmb_orientation.currentIndexChanged.connect(lambda _i: self._on_any_edited())
+        self.cmb_source.currentIndexChanged.connect(self._on_kind_changed)
+        self.source_view.pixelsEdited.connect(self._on_pixels_edited)
+        self.source_view.editCommitted.connect(self._on_pixels_committed)
         self.cmb_node.currentIndexChanged.connect(lambda _i: self.nodeChosen.emit(self.cmb_node.currentData()))
         self.sp_threshold.valueChanged.connect(self.thresholdEdited.emit)
         self.btn_reanchor.clicked.connect(self.reanchorRequested.emit)
@@ -78,35 +170,61 @@ class ParamsPanel(QWidget):
         self._timer.setSingleShot(True)
         self._timer.setInterval(REANCHOR_DELAY_MS)
         self._timer.timeout.connect(self.reanchorRequested.emit)
+        self._sync_rows()
 
     # ------------------------------------------------------------------ state
-    def optics(self) -> Optics:
-        kind = self.cmb_source.currentData()
+    def _current_source(self) -> Source:
+        kind = self.cmb_source.currentData() or "conventional"
+        if kind not in KINDS:
+            kind = "conventional"
         s_in, s_out = self.sp_sigma_in.value(), self.sp_sigma_out.value()
-        if kind == "conventional":
-            source = Source.conventional(s_out)
-        elif kind == "annular":
-            source = Source.annular(s_in, s_out)
-        elif kind == "dipole":
-            source = Source.dipole(s_in, s_out)
-        else:
-            source = Source.quasar(s_in, s_out)
-        return Optics(self.sp_wavelength.value(), self.sp_na.value(), source, self.sp_n_image.value(),
+        if s_in > s_out:
+            s_in, s_out = s_out, s_in
+        pixels = self._pixels if len(self._pixels) == PIXEL_N * PIXEL_N else default_pixels()
+        return Source(kind=kind, sigma=self.sp_sigma.value(), sigma_in=s_in, sigma_out=s_out,
+                      opening_deg=self.sp_opening.value(), orientation=self.cmb_orientation.currentData() or "x",
+                      rotate_deg=self.sp_rotate.value(), poles=int(self.sp_poles.value()),
+                      center_sigma=self.sp_center.value(), aspect=self.sp_aspect.value(), pixels=pixels)
+
+    def optics(self) -> Optics:
+        return Optics(self.sp_wavelength.value(), self.sp_na.value(), self._current_source(), self.sp_n_image.value(),
                       self.sp_defocus.value())
 
     def sync(self, engine: PreviewEngine) -> None:
         """Show what `engine` was built with, without any of it looking like a user edit."""
-        src = engine.imager.source
+        src = as_source(engine.imager.source)
+        if src.kind == "pixel" and len(src.pixels) == PIXEL_N * PIXEL_N:
+            self._pixels = tuple(float(v) for v in src.pixels)
+        elif len(self._pixels) != PIXEL_N * PIXEL_N:
+            self._pixels = default_pixels()
         self._inputs(blocked=True)
         self.sp_wavelength.setValue(engine.imager.wavelength)
         self.sp_na.setValue(engine.imager.na)
-        self.cmb_source.setCurrentIndex(SOURCE_KINDS.index(src.kind if src.kind in SOURCE_KINDS else "conventional"))
-        self.sp_sigma_in.setValue(src.sigma_in)
-        self.sp_sigma_out.setValue(src.sigma_out if src.kind != "conventional" else src.sigma)
+        kind = src.kind if src.kind in KINDS else "conventional"
+        self.cmb_source.setCurrentIndex(SOURCE_KINDS.index(kind))
+        self.sp_sigma.setValue(src.sigma)
+        # Conventional, Gaussian and pixel sources do not read sigma_in/out; leave the last ring the user had alone
+        # instead of overwriting sigma_out with conventional's sigma (which made the first switch to annular a
+        # zero-width ring).
+        if kind in ("conventional", "gaussian", "pixel"):
+            if self.sp_sigma_in.value() >= self.sp_sigma_out.value():
+                self.sp_sigma_in.setValue(0.5)
+                self.sp_sigma_out.setValue(0.8)
+        else:
+            self.sp_sigma_in.setValue(min(src.sigma_in, src.sigma_out))
+            self.sp_sigma_out.setValue(max(src.sigma_in, src.sigma_out))
+        self.sp_opening.setValue(src.opening_deg)
+        self.cmb_orientation.setCurrentIndex(max(0, self.cmb_orientation.findData(src.orientation)))
+        self.sp_rotate.setValue(src.rotate_deg % 360.0)
+        self.sp_poles.setValue(int(src.poles))
+        self.sp_center.setValue(src.center_sigma)
+        self.sp_aspect.setValue(src.aspect if 0.1 <= src.aspect <= 1.0 else 1.0)
         self.sp_n_image.setValue(engine.imager.n_image)
         self.sp_defocus.setValue(engine.imager.defocus_nm)
         self.sp_threshold.setValue(resist_threshold(engine.pm))
+        self.source_view.set_source(src)
         self.sync_readouts(engine)
+        self._sync_rows()
         self._inputs(blocked=False)
         self.show_node(node_matching(engine.imager))
 
@@ -141,20 +259,96 @@ class ParamsPanel(QWidget):
     def cancel_reanchor(self) -> None:
         self._timer.stop()
 
+    # ------------------------------------------------------------------ edits
+    def _on_any_edited(self) -> None:
+        self._refresh_preview()
+        self.opticsEdited.emit()
+
+    def _on_sigma_in(self, value: float) -> None:
+        out = self.sp_sigma_out.value()
+        if value >= out:
+            if value < 1.0:
+                self.sp_sigma_out.blockSignals(True)
+                self.sp_sigma_out.setValue(min(1.0, value + 0.01))
+                self.sp_sigma_out.blockSignals(False)
+            else:                               # 1.0 leaves no room below the pupil edge: keep 0.99
+                self.sp_sigma_in.blockSignals(True)
+                self.sp_sigma_in.setValue(max(0.0, out - 0.01))
+                self.sp_sigma_in.blockSignals(False)
+        self._on_any_edited()
+
+    def _on_sigma_out(self, value: float) -> None:
+        if value <= self.sp_sigma_in.value():
+            if value > 0.0:
+                self.sp_sigma_in.blockSignals(True)
+                self.sp_sigma_in.setValue(max(0.0, value - 0.01))
+                self.sp_sigma_in.blockSignals(False)
+            else:
+                self.sp_sigma_out.blockSignals(True)
+                self.sp_sigma_out.setValue(0.01)
+                self.sp_sigma_out.blockSignals(False)
+        self._on_any_edited()
+
+    def _on_kind_changed(self, _index: int) -> None:
+        kind = self.cmb_source.currentData()
+        for field, value in KIND_DEFAULTS.get(kind, {}).items():
+            widget = self._field_widgets.get(field)
+            if isinstance(widget, QSpinBox):
+                widget.blockSignals(True)
+                widget.setValue(int(value))
+                widget.blockSignals(False)
+            elif isinstance(widget, QDoubleSpinBox):
+                widget.blockSignals(True)
+                widget.setValue(float(value))
+                widget.blockSignals(False)
+        self._sync_rows()
+        self._on_any_edited()
+
+    def _on_pixels_edited(self) -> None:
+        if self.source_view.source is not None:
+            self._pixels = tuple(float(v) for v in self.source_view.source.pixels)
+
+    def _on_pixels_committed(self) -> None:
+        self._refresh_preview()
+        self.opticsEdited.emit()
+
+    def _refresh_preview(self) -> None:
+        self.source_view.set_source(self._current_source())
+
+    def _sync_rows(self) -> None:
+        kind = self.cmb_source.currentData() or "conventional"
+        visible = set(KIND_FIELDS.get(kind, ()))
+        for field, widget in self._field_widgets.items():
+            on = field in visible
+            widget.setVisible(on)
+            label = self._labels.get(field)
+            if label is not None:
+                label.setVisible(on)
+        self.lbl_pixel_note.setVisible(kind == "pixel")
+        self._update_note()
+
+    def _update_note(self) -> None:
+        self.lbl_source_note.setText(tr("source.hint"))
+        self.lbl_pixel_note.setText(tr("source.pixel_hint"))
+
     def _inputs(self, blocked: bool) -> None:
-        for w in (self.sp_wavelength, self.sp_na, self.sp_sigma_in, self.sp_sigma_out, self.sp_n_image,
-                  self.sp_defocus, self.sp_threshold, self.cmb_source):
+        for w in (self.sp_wavelength, self.sp_na, self.sp_sigma, self.sp_sigma_in, self.sp_sigma_out,
+                  self.sp_opening, self.sp_rotate, self.sp_poles, self.sp_center, self.sp_aspect,
+                  self.cmb_orientation, self.sp_n_image, self.sp_defocus, self.sp_threshold, self.cmb_source):
             w.blockSignals(blocked)
 
     # ------------------------------------------------------------------ text
     def retranslate(self) -> None:
         lang = language()
         for key, label in self._labels.items():
-            label.setText(tr(f"param.{key}"))
+            label.setText(tr(f"param.{key}") if key not in FIELD_LABELS else tr(FIELD_LABELS[key]))
         self.btn_reanchor.setText(tr("param.reanchor"))
         for i, kind in enumerate(SOURCE_KINDS):
             self.cmb_source.setItemText(i, tr(f"src.{kind}"))
+        for i, value in enumerate(("x", "y")):
+            self.cmb_orientation.setItemText(i, tr(f"orient.{value}"))
         self.cmb_node.setItemText(0, tr("node.custom"))
         for i, node in enumerate(NODES, start=1):
             self.cmb_node.setItemText(i, node.title[lang])
             self.cmb_node.setItemData(i, node.summary[lang], Qt.ItemDataRole.ToolTipRole)
+        self._update_note()

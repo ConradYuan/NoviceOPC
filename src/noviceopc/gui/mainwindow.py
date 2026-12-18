@@ -566,8 +566,8 @@ class MainWindow(QMainWindow):
         self.params.sync_readouts(eng)
         self.params.show_node(node_matching(eng.imager))     # the optics no longer match any preset: say so
         self.canvas.request_render()
-        if (after.wavelength, after.na, after.n_image, repr(after.source)) != (
-                before.wavelength, before.na, before.n_image, repr(before.source)):
+        if (after.wavelength, after.na, after.n_image) != (before.wavelength, before.na, before.n_image) \
+                or after.source != before.source:
             # Focus alone changes the imaging phase, not the anchored threshold: no point re-running the anchor for it.
             self.params.schedule_reanchor()
         self._sync_window()

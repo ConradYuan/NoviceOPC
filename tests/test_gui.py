@@ -701,3 +701,122 @@ def test_a_comparison_follows_its_step_when_the_history_drops_the_oldest(win):
     assert win._ghost_index is None and not win.canvas.ghost    # the comparison goes, rather than drifting
 
 
+
+# ------------------------------------------------------------------------------------------------ illumination
+def test_every_illumination_kind_is_selectable_and_previewed(win):
+    from noviceopc.process.source import KINDS
+
+    panel = win.params
+    view = panel.source_view
+    kinds = [panel.cmb_source.itemData(i) for i in range(panel.cmb_source.count())]
+    assert kinds == list(KINDS)
+    for kind in kinds:
+        panel.cmb_source.setCurrentIndex(panel.cmb_source.findData(kind))
+        assert win.canvas.engine.imager.source.kind == kind
+        assert view.source is not None and view.source.kind == kind
+        image = view.intensity()
+        assert image is not None and float(image.max()) > 0.5      # every shape lights something in the pupil
+        assert view.grab().width() > 0                             # and paints without a crash
+    panel.cmb_source.setCurrentIndex(panel.cmb_source.findData("conventional"))
+    panel.cancel_reanchor()
+    win.canvas._timer.stop()
+
+
+def test_source_parameters_drive_the_engine_and_the_preview(win):
+    panel = win.params
+    panel.cmb_source.setCurrentIndex(panel.cmb_source.findData("quasar"))
+    assert panel.sp_rotate.value() == 45.0
+    assert not panel.cmb_orientation.isVisibleTo(panel)            # a quasar has no x/y orientation combo
+    assert panel.sp_rotate.isVisibleTo(panel)
+    before = panel.source_view.intensity().copy()
+
+    panel.sp_opening.setValue(60.0)
+    assert win.canvas.engine.imager.source.opening_deg == 60.0
+    assert not np.array_equal(before, panel.source_view.intensity())
+    panel.sp_rotate.setValue(0.0)
+    assert win.canvas.engine.imager.source.rotate_deg == 0.0
+
+    panel.cmb_source.setCurrentIndex(panel.cmb_source.findData("dipole"))
+    panel.cmb_orientation.setCurrentIndex(panel.cmb_orientation.findData("y"))
+    assert win.canvas.engine.imager.source.orientation == "y"
+    assert panel.cmb_orientation.isVisibleTo(panel) and not panel.sp_poles.isVisibleTo(panel)
+
+    panel.cmb_source.setCurrentIndex(panel.cmb_source.findData("multipole"))
+    span_before = panel.source_view.intensity().copy()
+    panel.sp_poles.setValue(6)
+    assert win.canvas.engine.imager.source.poles == 6
+    assert not np.array_equal(span_before, panel.source_view.intensity())
+    assert panel.sp_poles.isVisibleTo(panel) and not panel.sp_sigma.isVisibleTo(panel)
+
+    panel.cmb_source.setCurrentIndex(panel.cmb_source.findData("gaussian"))
+    assert panel.sp_sigma.isVisibleTo(panel) and not panel.sp_sigma_in.isVisibleTo(panel)
+    panel.sp_sigma.setValue(0.15)
+    assert win.canvas.engine.imager.source.sigma == pytest.approx(0.15)
+
+    panel.cancel_reanchor()
+    win.canvas._timer.stop()
+
+
+def test_annular_has_a_real_ring_after_switching_from_conventional(win):
+    """Sync must not turn conventional's sigma into sigma_out too: a zero-width ring would image nothing."""
+    panel = win.params
+    assert panel.cmb_source.currentData() == "conventional"
+    panel.cmb_source.setCurrentIndex(panel.cmb_source.findData("annular"))
+    source = win.canvas.engine.imager.source
+    assert source.sigma_in < source.sigma_out
+    image = panel.source_view.intensity()
+    assert float(image.max()) > 0.5 and float((image > 0).mean()) > 0.1
+    panel.cancel_reanchor()
+    win.canvas._timer.stop()
+
+
+def test_painting_a_freeform_pixel_source_updates_the_engine_on_release(win):
+    from PySide6.QtGui import QMouseEvent
+
+    from noviceopc.process.source import PIXEL_N
+
+    panel, view = win.params, win.params.source_view
+    panel.cmb_source.setCurrentIndex(panel.cmb_source.findData("pixel"))
+    assert panel.lbl_pixel_note.isVisibleTo(panel)
+    source = win.canvas.engine.imager.source
+    assert source.kind == "pixel" and sum(source.pixels) > 0
+
+    view.resize(320, 186)
+    rect = view._plot_rect()
+    pixels = list(source.pixels)
+    lit = pixels.index(1.0)
+    j, i = divmod(lit, PIXEL_N)
+    cx = -1.0 + (i + 0.5) * 2.0 / PIXEL_N
+    cy = -1.0 + (j + 0.5) * 2.0 / PIXEL_N
+    pos = view._to_screen(cx, cy, rect)
+
+    def event(kind, button):
+        return QMouseEvent(kind, pos, pos, button, button, Qt.NoModifier)
+
+    view.mousePressEvent(event(QMouseEvent.Type.MouseButtonPress, Qt.RightButton))
+    assert win.canvas.engine.imager.source.pixels[lit] == 1.0     # press only updates the preview
+    assert view.source.pixels[lit] == 0.0
+    view.mouseReleaseEvent(event(QMouseEvent.Type.MouseButtonRelease, Qt.RightButton))
+    assert win.canvas.engine.imager.source.pixels[lit] == 0.0    # release rebuilds the imager
+    assert float(view.intensity()[int((cy + 1.12) / 2.24 * (view.intensity().shape[0] - 1)),
+                                  int((cx + 1.12) / 2.24 * (view.intensity().shape[1] - 1))]) == 0.0
+
+    view.mousePressEvent(event(QMouseEvent.Type.MouseButtonPress, Qt.LeftButton))
+    view.mouseReleaseEvent(event(QMouseEvent.Type.MouseButtonRelease, Qt.LeftButton))
+    assert win.canvas.engine.imager.source.pixels[lit] == 1.0
+    assert view.grab().width() > 0
+    panel.cancel_reanchor()
+    win.canvas._timer.stop()
+
+
+def test_choosing_a_node_syncs_the_source_form_and_preview(win):
+    panel = win.params
+    panel.cmb_node.setCurrentIndex(panel.cmb_node.findData("node_45"))
+    _settle(win)
+    assert panel.cmb_source.currentData() == "quasar"
+    assert win.canvas.engine.imager.source.kind == "quasar"
+    assert panel.sp_rotate.value() == pytest.approx(45.0)
+    assert panel.source_view.source is not None and panel.source_view.source.kind == "quasar"
+    assert panel.cmb_node.currentData() == "node_45"             # the extended source still matches the preset
+    panel.cancel_reanchor()
+    win.canvas._timer.stop()
