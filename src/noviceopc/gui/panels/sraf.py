@@ -83,9 +83,15 @@ class SrafPanel(QWidget):
 
     # ------------------------------------------------------------------ state
     def rules(self) -> list[SrafRule]:
+        """The table's rules. Text still sitting in a spin box editor is committed first: the boxes turn keyboard
+        tracking off, so a typed value is not in ``value()`` until the editor is interpreted (Enter / focus out)."""
         out: list[SrafRule] = []
         for row in self._rows:
-            values = {field: float(row.spins[field].value()) for field in FIELDS}
+            values: dict[str, float] = {}
+            for field in FIELDS:
+                spin = row.spins[field]
+                spin.interpretText()
+                values[field] = float(spin.value())
             out.append(SrafRule(type=str(row.combo.currentData()), space=values["space"], width=values["width"],
                                 sraf_width=values["sraf_width"], length=values["length"],
                                 extension=values["extension"]))
@@ -145,6 +151,7 @@ class SrafPanel(QWidget):
             return
         old_defaults, new_defaults = rule_defaults(editor.kind), rule_defaults(new_kind)
         for field, spin in editor.spins.items():
+            spin.interpretText()
             if abs(spin.value() - float(getattr(old_defaults, field))) < 1e-9:
                 spin.setValue(float(getattr(new_defaults, field)))
         editor.kind = new_kind

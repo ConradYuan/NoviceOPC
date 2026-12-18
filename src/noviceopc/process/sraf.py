@@ -6,8 +6,9 @@ The GUI's SRAF tab edits a small rule table. Every row is a :class:`SrafRule`:
                     ``dot`` (round dot outside a convex corner) or ``line_end`` (bar across a line-end edge);
 * ``space``      -- distance from the target geometry to the assist (nm); also the clearance the candidate keeps
                     from every target feature;
-* ``width``      -- target feature width the rule applies to: the polygon's shorter bounding-box side must be at most
-                    ``width``; 0 means any target width;
+* ``width``      -- target CD ceiling per edge: the edge's local target CD (width of the target across that edge; a
+                    90 nm line reports 90 nm on its long sides as well as its line ends) must be at most ``width``;
+                    0 means any target width;
 * ``sraf_width`` -- SRAF thickness / square side / dot diameter (nm);
 * ``length``     -- SRAF length (nm); 0 means "follow the edge length" (bar and line_end);
 * ``extension``  -- outward extension: bar / line_end grow by this at each end (negative insets), corner blocks grow
@@ -27,13 +28,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point
 from shapely.geometry import Polygon as SPoly
 from shapely.ops import unary_union
 
 from ..kernel.geometry import Polygon
 from ..kernel.opc.common import OPCOptions, ProcessModel, value_at
-from ..kernel.opc.fragments import FragmentOptions, fragment_polygons
+from ..kernel.opc.fragments import Edge, FragmentOptions, fragment_polygons
 from ..kernel.opc.sraf import sraf_stage
 
 Layer = tuple[int, int]
@@ -42,6 +43,7 @@ SHRINK_STEP = 4.0
 MIN_ASSIST_SIZE = 24.0
 MAX_PASSES = 8
 _ASSIST_GAP = 2.0            # minimum clearance between two generated assists (nm)
+_CD_SAMPLES = (0.1, 0.3, 0.5, 0.7, 0.9)     # points along an edge where its local target CD is measured
 
 
 @dataclass(frozen=True)
@@ -50,7 +52,7 @@ class SrafRule:
 
     type: str = "bar"
     space: float = 150.0
-    width: float = 0.0          # target feature width upper bound (0 = any)
+    width: float = 0.0          # edge-local target CD ceiling (0 = any)
     sraf_width: float = 40.0
     length: float = 0.0         # 0 = follow the edge length
     extension: float = 0.0
@@ -164,13 +166,12 @@ def place_rules(target: Sequence[Polygon], model: ProcessModel, rules: Sequence[
     U = unary_union([p.to_shapely() for p in fl.polys])
     if U.is_empty:
         return []
-    widths = [min(p.bbox[2] - p.bbox[0], p.bbox[3] - p.bbox[1]) for p in fl.polys]
-    rings: list[tuple[list, float]] = []
+    rings: list[list[tuple[Edge, float]]] = []
     for pi, poly_rings in enumerate(fl.poly_rings):
         if not poly_rings:
             continue
         edges = [fl.edges[eid] for eid in fl.ring_edges[poly_rings[0]]]
-        rings.append((edges, float(widths[pi])))
+        rings.append(list(zip(edges, _edge_cds(fl.polys[pi].to_shapely(), edges), strict=True)))
 
     shapes: list[_AssistShape] = []
     accepted: list[SPoly] = []
@@ -190,28 +191,78 @@ def place_rules(target: Sequence[Polygon], model: ProcessModel, rules: Sequence[
     return [replace(poly, layer=layer[0], datatype=layer[1]) for poly in polys]
 
 
-def _matches_width(rule: SrafRule, feature_width: float) -> bool:
-    return rule.width <= 0.0 or feature_width <= rule.width + 1e-6
+def _matches_width(rule: SrafRule, target_cd: float) -> bool:
+    return rule.width <= 0.0 or target_cd <= rule.width + 1e-6
 
 
-def _candidates(rule: SrafRule, rings: Sequence[tuple[list, float]]):
-    for edges, feature_width in rings:
-        if not _matches_width(rule, feature_width):
-            continue
+def _ray_span(poly: SPoly, edge: Edge, t: float, max_len: float) -> float:
+    """Distance from a point `t` along `edge` across the polygon along the edge's inward normal.
+
+    This is the target width across the edge at that point: 90 nm for a sample on the long side of a 90 nm line,
+    and also 90 nm for samples on its short ends away from the corners."""
+    p = edge.a + (edge.b - edge.a) * t
+    inward = -edge.n
+    start = p + inward * 1e-3
+    end = p + inward * max_len
+    hit = poly.boundary.intersection(LineString([(float(start[0]), float(start[1])),
+                                                 (float(end[0]), float(end[1]))]))
+    best = max_len
+    for point in _hit_points(hit):
+        d = math.hypot(float(point.x) - float(p[0]), float(point.y) - float(p[1]))
+        if 1e-2 < d < best:
+            best = d
+    return best
+
+
+def _hit_points(geom) -> list[Point]:
+    """Every point where a ray meets the boundary, whatever container shapely returned."""
+    if geom.is_empty:
+        return []
+    if geom.geom_type == "Point":
+        return [geom]
+    if hasattr(geom, "geoms"):
+        out: list[Point] = []
+        for part in geom.geoms:
+            out.extend(_hit_points(part))
+        return out
+    coords = list(geom.coords) if hasattr(geom, "coords") else []      # overlapping ray segment: its ends count
+    return [Point(c[0], c[1]) for c in coords]
+
+
+def _edge_cds(poly: SPoly, edges: Sequence[Edge]) -> list[float]:
+    """Local target CD (nm) beside every edge of one ring.
+
+    An edge's own span is limited by its neighbouring edges: that is what makes the short line-end edges of a 90 nm
+    line report the line width (90) instead of the line length, while a merged or T-shaped target keeps the width of
+    the arm each edge actually belongs to."""
+    max_len = 2.0 * max(poly.bounds[2] - poly.bounds[0], poly.bounds[3] - poly.bounds[1]) + 1.0
+    spans = [min(_ray_span(poly, edge, t, max_len) for t in _CD_SAMPLES) for edge in edges]
+    if len(spans) < 2:
+        return spans
+    count = len(spans)
+    return [min(spans[i - 1], spans[i], spans[(i + 1) % count]) for i in range(count)]
+
+
+def _candidates(rule: SrafRule, rings: Sequence[Sequence[tuple[Edge, float]]]):
+    for ring in rings:
         if rule.type == "bar":
-            for edge in edges:
+            for edge, target_cd in ring:
+                if not _matches_width(rule, target_cd):
+                    continue
                 shape = _edge_bar(edge, rule)
                 if shape is not None:
                     yield shape
         elif rule.type == "line_end":
-            for edge in edges:
-                if not edge.lineend:
+            for edge, target_cd in ring:
+                if not edge.lineend or not _matches_width(rule, target_cd):
                     continue
                 shape = _edge_bar(edge, rule)
                 if shape is not None:
                     yield shape
         else:
-            for corner, n1, n2 in _corners(edges):
+            for corner, n1, n2, target_cd in _corners(ring):
+                if not _matches_width(rule, target_cd):
+                    continue
                 shape = _corner_shape(corner, n1, n2, rule, round_shape=rule.type == "dot")
                 if shape is not None:
                     yield shape
@@ -241,18 +292,19 @@ def _unit(vector: np.ndarray) -> np.ndarray | None:
     return None if norm < 1e-9 else vector / norm
 
 
-def _corners(edges: Sequence):
-    m = len(edges)
+def _corners(ring: Sequence[tuple[Edge, float]]):
+    m = len(ring)
     if m < 3:
         return
-    for idx, edge in enumerate(edges):
+    for idx in range(m):
+        edge, target_cd = ring[idx]
         if not edge.convex_b:
             continue
-        nxt = edges[(idx + 1) % m]
+        nxt, next_cd = ring[(idx + 1) % m]
         n1, n2 = edge.n, nxt.n
         if abs(float(np.dot(n1, n2))) > 0.999:       # straight or folded back: no usable wedge
             continue
-        yield edge.b.copy(), n1.copy(), n2.copy()
+        yield edge.b.copy(), n1.copy(), n2.copy(), min(target_cd, next_cd)
 
 
 def _corner_shape(corner: np.ndarray, n1: np.ndarray, n2: np.ndarray, rule: SrafRule,

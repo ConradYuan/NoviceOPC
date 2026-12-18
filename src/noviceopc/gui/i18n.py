@@ -127,7 +127,8 @@ ZH: dict[str, str] = {
                           "关掉掩模后碎片也选不中。",
     "sraf.hint": "辅助图形（SRAF）只进掩模、不碎片化、不量 EPE。表格里的每条规则同时生效（按顺序放置）："
                  "type = bar 长条 / corner 方形角部 / dot 圆点 / line_end 线端横条；space = 距主图形间距（nm）；"
-                 "width = 目标图形宽度上限（0 = 不限，nm）；SRAF width = 辅助宽 / 边长 / 直径；"
+                 "width = 该边的目标 CD 上限（只有目标 CD ≤ width 的边才放，0 = 不限，nm）；"
+                 "SRAF width = 辅助宽 / 边长 / 直径；"
                  "length = 辅助长度（0 = 沿用边长）；extension = 外伸（bar / line_end 两端各加，corner 两侧各加，"
                  "可为负）。结果落在目标层 datatype + 1 并勾成辅助层；候选会避让目标与已放辅助图形，再做可印性检查"
                  "（命中印出每轮收窄 4 nm，低于 24 nm 丢弃）。",
@@ -143,7 +144,7 @@ ZH: dict[str, str] = {
     "sraf.col.remove": "",
     "sraf.tip.type": "SRAF 类型：bar 长条沿边；corner 方形角部；dot 圆点角部；line_end 线端横条。",
     "sraf.tip.space": "SRAF 到主图形的间距（nm），同时检查不会离其它目标图形更近。",
-    "sraf.tip.width": "规则适用的目标图形宽度上限（nm，包围盒短边）；0 = 不限。",
+    "sraf.tip.width": "只有该边的目标 CD（沿边法向的局部宽度，线端取线宽）≤ width 才在这一边放 SRAF；0 = 不限（nm）。",
     "sraf.tip.sraf_width": "SRAF 宽度：长条 / 横条厚度、角部块边长或圆点直径（nm）；可印性检查收缩这个值。",
     "sraf.tip.length": "SRAF 长度（nm）；0 = 沿用目标边长。角部块用 0 时取与宽相同的方形，>0 时取矩形另一边长。",
     "sraf.tip.extension": "外伸（nm）：bar / line_end 两端各加；corner 两侧各加（可为负）；dot 忽略。",
@@ -375,7 +376,8 @@ EN: dict[str, str] = {
                           "fragments cannot be picked.",
     "sraf.hint": "Assist features (SRAFs) go into the mask only -- never fragmented, no EPE. Every rule row is active "
                  "at once, applied in table order: type = bar / corner / dot / line_end; space = distance from the "
-                 "target (nm); width = target-width ceiling (0 = any, nm); SRAF width = assist thickness / side / "
+                 "target (nm); width = target-CD ceiling for that edge (only edges whose target CD is at most width "
+                 "get an SRAF, 0 = any, nm); SRAF width = assist thickness / side / "
                  "diameter; length = assist length (0 = follow the edge); extension = outward extension (both ends "
                  "for bar / line_end, both sides for corner, may be negative). Results land on the target layer's "
                  "datatype + 1 and are ticked as Assist; candidates keep clear of the target and of earlier assists, "
@@ -394,7 +396,8 @@ EN: dict[str, str] = {
                      "convex corner; line_end bar across a line-end edge.",
     "sraf.tip.space": "Distance from the target feature to the SRAF (nm); also keeps the candidate from getting closer "
                       "to any other target feature.",
-    "sraf.tip.width": "Largest target feature width (shorter bounding-box side, nm) the rule applies to; 0 = any.",
+    "sraf.tip.width": "Only an edge whose target CD (local target width across that edge; a line end uses the line "
+                      "width) is at most width gets an SRAF; 0 = any (nm).",
     "sraf.tip.sraf_width": "SRAF width: bar thickness, corner block side or dot diameter (nm); the printability pass "
                            "shrinks this value.",
     "sraf.tip.length": "SRAF length (nm); 0 = follow the target edge. For a corner block 0 gives a square of side "

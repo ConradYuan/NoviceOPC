@@ -183,3 +183,29 @@ def test_place_rules_rejects_bad_rules_without_placing():
         process.place_rules(target, model, [SrafRule(type="star")])
     with pytest.raises(ValueError):
         process.place_rules(target, model, [SrafRule(space=0.0)])
+
+
+def test_width_filters_each_edge_by_its_local_target_cd():
+    from shapely.ops import unary_union
+
+    from noviceopc.kernel.geometry import Polygon, rectangle
+    from noviceopc.process.sraf import SrafRule
+
+    case = process.case_by_key("isolated_line")
+    target, model, key = case.target(), case.recipe.process_model(), (1, 7)
+
+    ends = process.place_rules(target, model, [SrafRule("line_end", 40.0, 90.0, 20.0, 0.0, 10.0)], layer=key)
+    assert len(ends) == 2                                      # line-end edges report 90 nm (line width), not 1000 nm
+    assert process.place_rules(target, model, [SrafRule("line_end", 40.0, 89.0, 20.0, 0.0, 10.0)], layer=key) == []
+
+    # A merged T: its bounding box is 900 x 450, yet every edge borders a 90 nm arm, so width 90 still qualifies.
+    bar = rectangle(-450.0, -45.0, 450.0, 45.0).to_shapely()
+    stem = rectangle(-45.0, -405.0, 45.0, 0.0).to_shapely()
+    merged = unary_union([bar, stem])
+    shape = Polygon(np.asarray(merged.exterior.coords)[:-1], [], 1, 0)
+    tee_model = case.recipe.model_for([shape])
+    too_small = [SrafRule("bar", space=120.0, width=89.0, sraf_width=30.0, length=60.0)]
+    exact = [SrafRule("bar", space=120.0, width=90.0, sraf_width=30.0, length=60.0)]
+    assert process.place_rules([shape], tee_model, too_small, layer=key) == []
+    placed = process.place_rules([shape], tee_model, exact, layer=key)
+    assert len(placed) == 8                                    # all eight edges of the T qualify

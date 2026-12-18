@@ -1064,3 +1064,22 @@ def test_placing_without_a_rule_keeps_the_layout(win):
     assert win.assists == set()
     assert set(win.polygons) == {(1, 0)}
     assert "至少一条" in win.statusBar().currentMessage()
+
+
+def test_typed_sraf_values_are_committed_before_placement(win):
+    from PySide6.QtTest import QTest
+
+    panel = win.sraf
+    spin = panel._rows[0].spins["length"]
+    spin.lineEdit().selectAll()
+    QTest.keyClicks(spin, "300")
+    assert spin.value() == 0.0                                 # keyboard tracking is off: value() is still stale
+    assert panel.rules()[0].length == 300.0                    # reading the rule commits the typed text first
+
+    panel.btn_sraf.click()
+    _settle(win)
+    polys = win.polygons[(1, 1)]
+    assert polys and all(abs(max(p.bbox[2] - p.bbox[0], p.bbox[3] - p.bbox[1]) - 300.0) < 1e-6 for p in polys)
+    assert "已放置" in win.statusBar().currentMessage()
+    win.params.cancel_reanchor()
+    win.canvas._timer.stop()
