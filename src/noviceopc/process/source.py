@@ -20,7 +20,10 @@ KINDS = ("conventional", "annular", "dipole", "quasar", "cquad", "pentapole", "m
          "elliptical", "pixel")
 KERNEL_KINDS = ("conventional", "annular", "dipole", "quasar")
 PIXEL_N = 11
-PIXEL_RADIUS = 0.65           # radius of the disk the default pixel grid starts from
+PIXEL_N_MIN = 3
+PIXEL_N_MAX = 129
+EXPORT_GRID = 41               # grid an analytic source is sampled on when it is written to a source map
+PIXEL_RADIUS = 0.65            # radius of the disk the default pixel grid starts from
 
 # Which form fields define each kind, and the defaults a kind brings when it is picked. Keeping the visibility data
 # here (Qt-free) means the form and any future front end agree on what a shape actually reads.
@@ -44,6 +47,49 @@ KIND_DEFAULTS: dict[str, dict[str, float | int]] = {
     "elliptical": {"rotate_deg": 0.0, "aspect": 0.6},
     "gaussian": {"sigma": 0.25},
 }
+
+
+def pixel_n_of(pixels: tuple[float, ...] | list[float]) -> int:
+    """Side of the square pixel grid a flat row-major list represents, or 0 when it is not square."""
+    if not pixels:
+        return 0
+    n = int(round(math.sqrt(len(pixels))))
+    return n if n * n == len(pixels) and n >= 2 else 0
+
+
+def resample_pixels(pixels: tuple[float, ...] | list[float], n: int, *, mask_outside: bool = True) -> tuple[float, ...]:
+    """Bilinearly resample a pixel source to an `n x n` grid (row 0 = lowest sy).
+
+    Used when the pixel grid size is changed or a map with another resolution is loaded. Cells whose centres fall
+    outside the pupil circle are zeroed, the same rule the kernel uses when it samples a pixel source."""
+    n = int(n)
+    if n < 2:
+        raise ValueError(f"pixel grid must be at least 2x2, got {n}")
+    old_n = pixel_n_of(pixels)
+    if old_n == 0:
+        return default_pixels(n)
+    if old_n == n:
+        return tuple(float(v) for v in pixels)
+    old = np.asarray(pixels, dtype=float).reshape(old_n, old_n)
+    axis = (np.arange(n) + 0.5) / n * old_n - 0.5
+    floor = np.floor(axis).astype(int)
+    frac = axis - floor
+    pad = np.pad(old, 1, mode="constant")
+    ix0, ix1 = floor + 1, floor + 2
+    iy0, iy1 = ix0, ix1
+    q00 = pad[np.ix_(iy0, ix0)]
+    q01 = pad[np.ix_(iy0, ix1)]
+    q10 = pad[np.ix_(iy1, ix0)]
+    q11 = pad[np.ix_(iy1, ix1)]
+    wx = frac[None, :]
+    wy = frac[:, None]
+    out = (q00 * (1.0 - wx) + q01 * wx) * (1.0 - wy) + (q10 * (1.0 - wx) + q11 * wx) * wy
+    out = np.clip(out, 0.0, 1.0)
+    if mask_outside:
+        centres = -1.0 + (np.arange(n) + 0.5) * 2.0 / n
+        cx, cy = np.meshgrid(centres, centres)
+        out = np.where(cx * cx + cy * cy <= 1.0 + 1e-12, out, 0.0)
+    return tuple(float(v) for v in out.ravel())
 
 
 def default_pixels(n: int = PIXEL_N, radius: float = PIXEL_RADIUS) -> tuple[float, ...]:
@@ -121,6 +167,11 @@ class Source(KernelSource):
     def pixel(cls, pixels: tuple[float, ...] | None = None) -> Source:
         return cls("pixel", pixels=default_pixels() if pixels is None else tuple(float(v) for v in pixels))
 
+    @property
+    def pixel_n(self) -> int:
+        """Side of the square pixel grid for a `pixel` source (0 for any other kind or a ragged list)."""
+        return pixel_n_of(self.pixels)
+
     # ------------------------------------------------------------------ kernel contract
     @property
     def sigma_max(self) -> float:
@@ -183,9 +234,9 @@ class Source(KernelSource):
         return self._ring(q).astype(float)
 
     def _pixel(self, sx: np.ndarray, sy: np.ndarray) -> np.ndarray:
-        n = int(round(math.sqrt(len(self.pixels)))) if self.pixels else 0
+        n = self.pixel_n
         sx, sy = np.broadcast_arrays(sx, sy)
-        if n < 2 or len(self.pixels) != n * n:
+        if n < 2:
             return np.zeros(sx.shape, dtype=float)
         inside = sx * sx + sy * sy <= 1.0 + 1e-12
         ix = np.clip(np.floor((sx + 1.0) * 0.5 * n).astype(int), 0, n - 1)
@@ -329,7 +380,7 @@ def source_text(source: KernelSource) -> str:
         return f"elliptical sigma {source.sigma_in:g}-{source.sigma_out:g} aspect {aspect:g} rotate {rotate:g}"
     if kind == "pixel":
         pixels = getattr(source, "pixels", ())
-        n = int(round(math.sqrt(len(pixels)))) if pixels else 0
+        n = pixel_n_of(pixels)
         lit = sum(1 for v in pixels if v > 0)
         return f"pixel {n}x{n} ({lit} lit)"
     poles = int(getattr(source, "poles", 4))

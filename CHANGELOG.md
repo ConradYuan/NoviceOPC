@@ -14,6 +14,11 @@
   右键擦除，预览实时更新；成像内核重算做了防抖——停止绘制约 0.5 秒后才重算一次，连续涂画或快速连点合并为一次。
   扩展光源是 vendor `Source` 的子类，内核源码未改；`node_matching` 等值判断按形状
   签名比较，编辑后仍认得出节点预设。
+- **自由像素可调 + 光源文件读写**：像素网格 `N×N` 可在 3–129 之间调整（双线性重采样、瞳孔圆外清零），左键按
+  「笔刷强度（0–1）」写入可调灰度、右键擦除；「导入光源… / 导出光源…」与 `noviceopc.process.source_io` 的
+  `read_source_map` / `write_source_map` 支持 `.src`（默认，`#` 元数据 + 纯文本矩阵，可直接 `np.loadtxt`）、
+  `.csv`、`.txt`、`.json`，导入兼容 `N N` 维数表头、带坐标边框的 CSV、`bottom_first` 方向与 >1 归一化，
+  导出的解析光源按 41×41 采样为像素图。`opc` / `simulate` / `pw` 新增 `--source-file PATH`（与 `--source` 互斥）。
 - **`--source SPEC` 命令行覆盖**：`opc` / `simulate` / `pw` 支持 `--source KIND[:key=value,...]`（例如
   `quasar:sigma_in=0.6,sigma_out=0.9,opening=30,rotate=45`、`multipole:poles=6`、`gaussian:sigma=0.2`），
   非法形状、越界值与形状不读取的参数以退出码 2 拒绝；报告里的 `process.source` 写扩展形状描述。

@@ -54,6 +54,7 @@ def _wire_params(window: Any, panel: ParamsPanel) -> None:
     panel.thresholdEdited.connect(window.on_threshold_edited)
     panel.nodeChosen.connect(window.on_node_chosen)
     panel.reanchorRequested.connect(window.reanchor)
+    panel.notice.connect(lambda text: window.statusBar().showMessage(text, 6000))
 
 
 def _wire_cases(window: Any, panel: CasesPanel) -> None:

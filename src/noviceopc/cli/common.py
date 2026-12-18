@@ -15,6 +15,7 @@ from ..process import CASES, NODES, Recipe, case_by_key, node_by_key
 from ..process.layout_io import Layer, layers_of, read_polygons
 from ..process.source import KINDS, parse_spec
 from ..process.source import source_text as describe_source
+from ..process.source_io import read_source_map
 
 
 class Usage(Exception):
@@ -91,6 +92,9 @@ def add_process(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--source", metavar="SPEC",
                     help="override the illumination: KIND[:key=value,...], e.g. "
                          "quasar:sigma_in=0.6,sigma_out=0.9,opening=30,rotate=45. Kinds: " + ", ".join(KINDS))
+    ap.add_argument("--source-file", metavar="PATH",
+                    help="override the illumination with a source map file (.src, .csv, .txt, .json); "
+                         "mutually exclusive with --source")
 
 
 def load(args: argparse.Namespace) -> Layout:
@@ -123,7 +127,7 @@ def load(args: argparse.Namespace) -> Layout:
                         node.margin if node else base.margin, args.tone or base.tone,
                         node.anchor_cd if node else base.anchor_cd, args.anchor_shape or base.anchor_shape)
         return _with_source(Layout(target, recipe, labels, source, case.key, node.key if node else None),
-                            getattr(args, "source", None))
+                            getattr(args, "source", None), getattr(args, "source_file", None))
 
     path = Path(args.input)
     if node is None:
@@ -133,17 +137,25 @@ def load(args: argparse.Namespace) -> Layout:
                     args.anchor_shape or "line")
     return _with_source(Layout(selected, recipe, [f"layer {k[0]}:{k[1]}" for k in chosen], str(path), None,
                                node.key, tuple(chosen), assists, tuple(assist_keys)),
-                        getattr(args, "source", None))
+                        getattr(args, "source", None), getattr(args, "source_file", None))
 
 
-def _with_source(layout: Layout, spec: str | None) -> Layout:
-    """Apply ``--source`` to a resolved layout: one parse, after the case/node defaults are in place."""
-    if not spec:
+def _with_source(layout: Layout, spec: str | None, source_file: str | None = None) -> Layout:
+    """Apply `--source` or `--source-file` to a resolved layout: one parse, after case/node defaults are in place."""
+    if spec and source_file:
+        raise Usage("--source and --source-file are mutually exclusive")
+    if source_file:
+        try:
+            source = read_source_map(source_file)
+        except (OSError, ValueError) as exc:
+            raise Usage(f"--source-file: {exc}") from exc
+    elif spec:
+        try:
+            source = parse_spec(spec)
+        except ValueError as exc:
+            raise Usage(f"--source: {exc}") from exc
+    else:
         return layout
-    try:
-        source = parse_spec(spec)
-    except ValueError as exc:
-        raise Usage(f"--source: {exc}") from exc
     recipe = replace(layout.recipe, optics=replace(layout.recipe.optics, source=source))
     return replace(layout, recipe=recipe)
 

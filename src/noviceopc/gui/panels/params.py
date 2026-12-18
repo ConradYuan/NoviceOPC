@@ -11,9 +11,12 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
+    QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -23,7 +26,20 @@ from PySide6.QtWidgets import (
 
 from ...preview import PreviewEngine
 from ...process import NODES, Node, Optics, node_matching, resist_threshold
-from ...process.source import KIND_DEFAULTS, KIND_FIELDS, KINDS, PIXEL_N, Source, as_source, default_pixels
+from ...process.source import (
+    KIND_DEFAULTS,
+    KIND_FIELDS,
+    KINDS,
+    PIXEL_N,
+    PIXEL_N_MAX,
+    PIXEL_N_MIN,
+    Source,
+    as_source,
+    default_pixels,
+    pixel_n_of,
+    resample_pixels,
+)
+from ...process.source_io import read_source_map, write_source_map
 from ..i18n import language, tr
 from .source_view import SourceView
 
@@ -60,6 +76,7 @@ class ParamsPanel(QWidget):
     thresholdEdited = Signal(float)
     nodeChosen = Signal(str)           # a node key; 'custom' never gets here
     reanchorRequested = Signal()
+    notice = Signal(str)               # transient status line (source file loaded / exported)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -117,6 +134,20 @@ class ParamsPanel(QWidget):
         self.lbl_source_note.setWordWrap(True)
         self.lbl_pixel_note = QLabel(self)
         self.lbl_pixel_note.setWordWrap(True)
+        self.sp_pixel_grid = QSpinBox(self)
+        self.sp_pixel_grid.setRange(PIXEL_N_MIN, PIXEL_N_MAX)
+        self.sp_pixel_grid.setSingleStep(2)
+        self.sp_pixel_grid.setValue(PIXEL_N)
+        self.sp_pixel_grid.setKeyboardTracking(False)
+        self.sp_brush = _spin(self, 0.0, 1.0, 0.05, 2)
+        self.sp_brush.setValue(1.0)
+        self.btn_load_source = QPushButton(self)
+        self.btn_save_source = QPushButton(self)
+        source_file_row = QWidget(self)
+        file_buttons = QHBoxLayout(source_file_row)
+        file_buttons.setContentsMargins(0, 0, 0, 0)
+        file_buttons.addWidget(self.btn_load_source)
+        file_buttons.addWidget(self.btn_save_source)
         self._pixels: tuple[float, ...] = default_pixels()
 
         self._field_widgets: dict[str, QWidget] = {
@@ -145,6 +176,9 @@ class ParamsPanel(QWidget):
         form.addRow(self.lbl_pixel_note)
         for field in FIELD_LABELS:
             add(field, self._field_widgets[field])
+        add("pixel_grid", self.sp_pixel_grid)
+        add("brush", self.sp_brush)
+        add("source_file", source_file_row)
         add("n_image", self.sp_n_image)
         add("defocus", self.sp_defocus)
         add("threshold", self.sp_threshold)
@@ -164,6 +198,11 @@ class ParamsPanel(QWidget):
         self.cmb_source.currentIndexChanged.connect(self._on_kind_changed)
         self.source_view.pixelsEdited.connect(self._on_pixels_edited)
         self.source_view.editCommitted.connect(self._on_pixels_committed)
+        self.source_view.set_brush(self.sp_brush.value())
+        self.sp_brush.valueChanged.connect(lambda value: self.source_view.set_brush(float(value)))
+        self.sp_pixel_grid.valueChanged.connect(self._on_pixel_grid_changed)
+        self.btn_load_source.clicked.connect(lambda: self.load_source_file())
+        self.btn_save_source.clicked.connect(lambda: self.save_source_file())
         self.cmb_node.currentIndexChanged.connect(lambda _i: self.nodeChosen.emit(self.cmb_node.currentData()))
         self.sp_threshold.valueChanged.connect(self.thresholdEdited.emit)
         self.btn_reanchor.clicked.connect(self.reanchorRequested.emit)
@@ -188,7 +227,10 @@ class ParamsPanel(QWidget):
         s_in, s_out = self.sp_sigma_in.value(), self.sp_sigma_out.value()
         if s_in > s_out:
             s_in, s_out = s_out, s_in
-        pixels = self._pixels if len(self._pixels) == PIXEL_N * PIXEL_N else default_pixels()
+        pixels = self._pixels
+        n_wanted = int(self.sp_pixel_grid.value())
+        if pixel_n_of(pixels) != n_wanted:
+            pixels = resample_pixels(pixels, n_wanted) if pixel_n_of(pixels) >= 2 else default_pixels(n_wanted)
         return Source(kind=kind, sigma=self.sp_sigma.value(), sigma_in=s_in, sigma_out=s_out,
                       opening_deg=self.sp_opening.value(), orientation=self.cmb_orientation.currentData() or "x",
                       rotate_deg=self.sp_rotate.value(), poles=int(self.sp_poles.value()),
@@ -202,10 +244,10 @@ class ParamsPanel(QWidget):
         """Show what `engine` was built with, without any of it looking like a user edit."""
         self._pixel_timer.stop()
         src = as_source(engine.imager.source)
-        if src.kind == "pixel" and len(src.pixels) == PIXEL_N * PIXEL_N:
+        if src.kind == "pixel" and src.pixel_n >= 2:
             self._pixels = tuple(float(v) for v in src.pixels)
-        elif len(self._pixels) != PIXEL_N * PIXEL_N:
-            self._pixels = default_pixels()
+        elif pixel_n_of(self._pixels) < 2:
+            self._pixels = default_pixels(PIXEL_N)
         self._inputs(blocked=True)
         self.sp_wavelength.setValue(engine.imager.wavelength)
         self.sp_na.setValue(engine.imager.na)
@@ -228,6 +270,7 @@ class ParamsPanel(QWidget):
         self.sp_poles.setValue(int(src.poles))
         self.sp_center.setValue(src.center_sigma)
         self.sp_aspect.setValue(src.aspect if 0.1 <= src.aspect <= 1.0 else 1.0)
+        self.sp_pixel_grid.setValue(pixel_n_of(self._pixels) or PIXEL_N)
         self.sp_n_image.setValue(engine.imager.n_image)
         self.sp_defocus.setValue(engine.imager.defocus_nm)
         self.sp_threshold.setValue(resist_threshold(engine.pm))
@@ -315,13 +358,30 @@ class ParamsPanel(QWidget):
                 widget.blockSignals(True)
                 widget.setValue(float(value))
                 widget.blockSignals(False)
+        if kind == "pixel":
+            n = int(self.sp_pixel_grid.value())
+            if pixel_n_of(self._pixels) != n:
+                self._pixels = resample_pixels(self._pixels, n) if pixel_n_of(self._pixels) >= 2 \
+                    else default_pixels(n)
         self._sync_rows()
         self._on_any_edited()
+
+    def _arm_pixel_timer(self) -> None:
+        if self._interactive:
+            self._pixel_timer.start()
+
+    def _on_pixel_grid_changed(self, value: int) -> None:
+        n = int(value)
+        if pixel_n_of(self._pixels) != n:
+            self._pixels = resample_pixels(self._pixels, n) if pixel_n_of(self._pixels) >= 2 \
+                else default_pixels(n)
+        self.source_view.set_source(self._current_source())
+        self._arm_pixel_timer()
 
     def _on_pixels_edited(self) -> None:
         if self.source_view.source is not None:
             self._pixels = tuple(float(v) for v in self.source_view.source.pixels)
-            self._pixel_timer.start()               # restart: each further cell pushes the recompute out
+            self._arm_pixel_timer()                  # restart: each further cell pushes the recompute out
 
     def _on_pixels_committed(self) -> None:
         if self._pixel_timer.isActive():
@@ -330,6 +390,44 @@ class ParamsPanel(QWidget):
     def _on_pixel_settled(self) -> None:
         if self._interactive:
             self.opticsEdited.emit()
+
+    def load_source_file(self, path: str | None = None) -> None:
+        """Read a source map file (.src / .csv / .txt / .json) and switch the source to that pixel grid."""
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, tr("source.import"), "",
+                                                  "Source maps (*.src *.csv *.txt *.dat *.json);;All files (*)")
+        if not path:
+            return
+        try:
+            source = read_source_map(path)
+        except Exception as exc:                     # noqa: BLE001 - a bad file is reported, not raised
+            QMessageBox.warning(self, tr("source.import"), tr("msg.source_load_failed").format(path=path, error=exc))
+            return
+        self._pixel_timer.stop()
+        self._timer.stop()
+        self._pixels = tuple(float(v) for v in source.pixels)
+        self._inputs(blocked=True)
+        self.cmb_source.setCurrentIndex(SOURCE_KINDS.index("pixel"))
+        self.sp_pixel_grid.setValue(source.pixel_n)
+        self._inputs(blocked=False)
+        self._sync_rows()
+        self.source_view.set_source(source)
+        self.opticsEdited.emit()
+        self.notice.emit(tr("msg.source_loaded").format(path=path, n=source.pixel_n))
+
+    def save_source_file(self, path: str | None = None) -> None:
+        """Write the current source (pixel grid as it is; analytic kinds sampled at cell centres) to a map file."""
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(self, tr("source.export"), "source.src",
+                                                  "Source map (*.src);;CSV (*.csv);;Text (*.txt);;JSON (*.json)")
+        if not path:
+            return
+        try:
+            n = write_source_map(path, self._current_source())
+        except Exception as exc:                     # noqa: BLE001 - a bad path is reported, not raised
+            QMessageBox.warning(self, tr("source.export"), tr("msg.source_save_failed").format(path=path, error=exc))
+            return
+        self.notice.emit(tr("msg.source_saved").format(path=path, n=n))
 
     def _refresh_preview(self) -> None:
         self.source_view.set_source(self._current_source())
@@ -344,6 +442,11 @@ class ParamsPanel(QWidget):
             if label is not None:
                 label.setVisible(on)
         self.lbl_pixel_note.setVisible(kind == "pixel")
+        for key, widget in (("pixel_grid", self.sp_pixel_grid), ("brush", self.sp_brush)):
+            widget.setVisible(kind == "pixel")
+            label = self._labels.get(key)
+            if label is not None:
+                label.setVisible(kind == "pixel")
         self._update_note()
 
     def _update_note(self) -> None:
@@ -353,7 +456,8 @@ class ParamsPanel(QWidget):
     def _inputs(self, blocked: bool) -> None:
         for w in (self.sp_wavelength, self.sp_na, self.sp_sigma, self.sp_sigma_in, self.sp_sigma_out,
                   self.sp_opening, self.sp_rotate, self.sp_poles, self.sp_center, self.sp_aspect,
-                  self.cmb_orientation, self.sp_n_image, self.sp_defocus, self.sp_threshold, self.cmb_source):
+                  self.sp_pixel_grid, self.sp_brush, self.cmb_orientation, self.sp_n_image, self.sp_defocus,
+                  self.sp_threshold, self.cmb_source):
             w.blockSignals(blocked)
 
     # ------------------------------------------------------------------ text
@@ -362,6 +466,8 @@ class ParamsPanel(QWidget):
         for key, label in self._labels.items():
             label.setText(tr(f"param.{key}") if key not in FIELD_LABELS else tr(FIELD_LABELS[key]))
         self.btn_reanchor.setText(tr("param.reanchor"))
+        self.btn_load_source.setText(tr("source.import"))
+        self.btn_save_source.setText(tr("source.export"))
         for i, kind in enumerate(SOURCE_KINDS):
             self.cmb_source.setItemText(i, tr(f"src.{kind}"))
         for i, value in enumerate(("x", "y")):

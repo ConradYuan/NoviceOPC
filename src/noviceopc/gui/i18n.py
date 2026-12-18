@@ -72,6 +72,9 @@ ZH: dict[str, str] = {
     "param.poles": "极数 N",
     "param.center_sigma": "中心极半径 σ_c",
     "param.aspect": "短 / 长轴比",
+    "param.pixel_grid": "像素网格 N×N",
+    "param.brush": "笔刷强度（0–1）",
+    "param.source_file": "光源文件",
     "param.n_image": "浸没介质折射率 n",
     "param.defocus": "离焦 (nm)",
     "param.threshold": "光刻胶阈值",
@@ -95,7 +98,14 @@ ZH: dict[str, str] = {
     "orient.x": "X 向（沿 x 轴）",
     "orient.y": "Y 向（沿 y 轴）",
     "source.hint": "光源在瞳孔上的强度分布（σ 单位）：圆心是光轴，横轴 σx、纵轴 σy，虚线圆是瞳孔边界 σ = 1。",
-    "source.pixel_hint": "在预览图上涂画：左键点亮像素格，右键擦除；停止绘制约 0.5 秒后再按新光源重新成像。",
+    "source.pixel_hint": "在预览图上涂画：左键按「笔刷强度」写入像素格（0–1 可调灰度），右键擦除；可改网格 N×N，"
+                         "或导入 / 导出 .src 等光源图文件。停止绘制约 0.5 秒后再按新光源重新成像。",
+    "source.import": "导入光源…",
+    "source.export": "导出光源…",
+    "msg.source_load_failed": "无法读取光源文件 {path}：{error}",
+    "msg.source_save_failed": "无法写光源文件 {path}：{error}",
+    "msg.source_loaded": "已载入光源文件 {path}（{n}×{n} 网格）",
+    "msg.source_saved": "已导出光源文件 {path}（{n}×{n} 网格）",
     "case.load": "载入案例",
     "case.list": "教学案例",
     "layer.hint": "「显示」只影响画布。「目标」的层要被印出来，EPE 对它们量；「辅助」的层是 SRAF——只进掩模，"
@@ -287,6 +297,9 @@ EN: dict[str, str] = {
     "param.poles": "Number of poles N",
     "param.center_sigma": "Centre pole radius σ_c",
     "param.aspect": "Minor / major axis ratio",
+    "param.pixel_grid": "Pixel grid N×N",
+    "param.brush": "Brush intensity (0–1)",
+    "param.source_file": "Source file",
     "param.n_image": "Immersion index n",
     "param.defocus": "Defocus (nm)",
     "param.threshold": "Resist threshold",
@@ -311,8 +324,15 @@ EN: dict[str, str] = {
     "orient.y": "Y (along y axis)",
     "source.hint": "Source intensity in the pupil (sigma units): centre = optical axis, horizontal σx, vertical σy, "
                    "dashed circle = pupil edge σ = 1.",
-    "source.pixel_hint": "Paint on the preview: left-click or drag to light a cell, right-click or drag to erase. The "
-                         "image is recomputed about 0.5 s after you stop painting.",
+    "source.pixel_hint": "Paint on the preview: left-click writes the brush intensity (0–1 grayscale), right-click "
+                         "erases; change the N×N grid or import/export source maps such as .src. The image is "
+                         "recomputed about 0.5 s after you stop painting.",
+    "source.import": "Import source…",
+    "source.export": "Export source…",
+    "msg.source_load_failed": "Cannot read source file {path}: {error}",
+    "msg.source_save_failed": "Cannot write source file {path}: {error}",
+    "msg.source_loaded": "Loaded source file {path} ({n}×{n} grid)",
+    "msg.source_saved": "Exported source file {path} ({n}×{n} grid)",
     "case.load": "Load case",
     "case.list": "Teaching cases",
     "layer.hint": "Visible only affects the canvas. A Target layer is geometry that should print, and the EPE is "

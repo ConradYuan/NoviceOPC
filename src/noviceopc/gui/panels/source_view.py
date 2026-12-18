@@ -4,9 +4,10 @@ The plot is in sigma units: the centre is the optical axis and the dashed circle
 intensity is evaluated with the same `source(sx, sy)` the imager calls, so what is on screen is what the SOCS kernels
 are built from -- for Gaussian and freeform sources too, not just the analytic rings.
 
-For the freeform (`pixel`) kind the plot is also the editor: left-click or drag lights a cell, right-click or drag
-erases it. The preview follows every cell; the heavier rebuild of the imaging kernels is debounced by the panel until
-the brush has been still for a moment (neither every click nor every release triggers it on its own)."""
+For the freeform (`pixel`) kind the plot is also the editor: left-click or drag paints the current brush intensity into
+a cell, right-click or drag erases it to zero. The preview follows every cell; the heavier rebuild of the imaging
+kernels is debounced by the panel until the brush has been still for a moment (neither every click nor every release
+triggers it on its own)."""
 from __future__ import annotations
 
 import math
@@ -19,7 +20,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from ...kernel.optics import Source as KernelSource
-from ...process.source import PIXEL_N, Source, as_source
+from ...process.source import Source, as_source
 
 RESOLUTION = 150
 LIMIT = 1.12                    # half-width of the sigma axes; the pupil circle (sigma = 1) sits just inside
@@ -61,10 +62,15 @@ class SourceView(QWidget):
         self._image: QImage | None = None
         self._painting = False
         self._value = 1.0
+        self.brush = 1.0
         self._changed = False
         self.setFixedHeight(186)
         self.setMinimumWidth(180)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set_brush(self, value: float) -> None:
+        """Intensity the left button paints into a cell (0..1); right-click always erases to 0."""
+        self.brush = min(1.0, max(0.0, float(value)))
 
     def set_source(self, source: KernelSource | None) -> None:
         self.source = None if source is None else as_source(source)
@@ -127,19 +133,24 @@ class SourceView(QWidget):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawEllipse(centre, radius, radius)
         if self.source is not None and self.source.kind == "pixel":
-            painter.setPen(QPen(CELL_COLOR, 1.0))
-            for k in range(1, PIXEL_N):
-                s = -1.0 + 2.0 * k / PIXEL_N
-                painter.drawLine(self._to_screen(s, -1.0, rect), self._to_screen(s, 1.0, rect))
-                painter.drawLine(self._to_screen(-1.0, s, rect), self._to_screen(1.0, s, rect))
+            n = self.source.pixel_n
+            if 2 <= n <= 25:                       # denser grids would turn the plot into a grey mesh
+                painter.setPen(QPen(CELL_COLOR, 1.0))
+                for k in range(1, n):
+                    s = -1.0 + 2.0 * k / n
+                    painter.drawLine(self._to_screen(s, -1.0, rect), self._to_screen(s, 1.0, rect))
+                    painter.drawLine(self._to_screen(-1.0, s, rect), self._to_screen(1.0, s, rect))
         painter.setPen(QPen(BORDER_COLOR, 1.0))
         painter.drawRect(rect)
         painter.end()
 
     # ------------------------------------------------------------------ pixel editing
-    def _cell_at(self, pos: QPointF) -> tuple[int, int] | None:
+    def _cell_at(self, pos: QPointF) -> tuple[int, int, int] | None:
         src = self.source
-        if src is None or src.kind != "pixel" or len(src.pixels) != PIXEL_N * PIXEL_N:
+        if src is None or src.kind != "pixel":
+            return None
+        n = src.pixel_n
+        if n < 2:
             return None
         rect = self._plot_rect()
         if not rect.contains(pos):
@@ -148,23 +159,23 @@ class SourceView(QWidget):
         sy = -LIMIT + (rect.bottom() - pos.y()) / rect.height() * 2.0 * LIMIT
         if abs(sx) > 1.0 or abs(sy) > 1.0:
             return None
-        i = min(PIXEL_N - 1, max(0, int(math.floor((sx + 1.0) * 0.5 * PIXEL_N))))
-        j = min(PIXEL_N - 1, max(0, int(math.floor((sy + 1.0) * 0.5 * PIXEL_N))))
-        cx = -1.0 + (i + 0.5) * 2.0 / PIXEL_N
-        cy = -1.0 + (j + 0.5) * 2.0 / PIXEL_N
+        i = min(n - 1, max(0, int(math.floor((sx + 1.0) * 0.5 * n))))
+        j = min(n - 1, max(0, int(math.floor((sy + 1.0) * 0.5 * n))))
+        cx = -1.0 + (i + 0.5) * 2.0 / n
+        cy = -1.0 + (j + 0.5) * 2.0 / n
         if math.hypot(cx, cy) > 1.0:          # a cell centred outside the pupil can never light: the source masks it
             return None
-        return i, j
+        return i, j, n
 
     def _paint(self, pos: QPointF, value: float) -> None:
         src = self.source
         cell = self._cell_at(pos)
         if src is None or cell is None:
             return
-        i, j = cell
-        idx = j * PIXEL_N + i
+        i, j, n = cell
+        idx = j * n + i
         pixels = list(src.pixels)
-        if pixels[idx] == value:
+        if abs(pixels[idx] - value) <= 1e-9:
             return
         pixels[idx] = value
         self.source = replace(src, pixels=tuple(pixels))
@@ -179,7 +190,7 @@ class SourceView(QWidget):
         if src is None or src.kind != "pixel":
             return
         if ev.button() == Qt.MouseButton.LeftButton:
-            value = 1.0
+            value = self.brush
         elif ev.button() == Qt.MouseButton.RightButton:
             value = 0.0
         else:

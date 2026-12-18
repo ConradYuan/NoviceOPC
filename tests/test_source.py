@@ -11,15 +11,19 @@ from noviceopc.kernel.optics import Imager
 from noviceopc.kernel.optics import Source as KernelSource
 from noviceopc.process import node_by_key, node_matching
 from noviceopc.process.source import (
+    EXPORT_GRID,
     KINDS,
     PIXEL_N,
     Source,
     as_source,
     default_pixels,
     parse_spec,
+    pixel_n_of,
+    resample_pixels,
     signature,
     source_text,
 )
+from noviceopc.process.source_io import read_source_map, write_source_map
 
 
 def _grid(n: int = 121):
@@ -179,3 +183,154 @@ def test_cli_rejects_a_bad_source_spec(capsys):
 
     assert main(["pw", "--case", "isolated_line", "--source", "quasar:sigma_in=0.9,sigma_out=0.5"]) == 2
     assert "--source" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------------------------------------ source map I/O
+def _grayscale_pixels(n: int = 5) -> tuple[float, ...]:
+    levels = (0.0, 0.25, 0.5, 0.75, 1.0)
+    out: list[float] = []
+    for j in range(n):
+        cy = -1.0 + (j + 0.5) * 2.0 / n
+        for i in range(n):
+            cx = -1.0 + (i + 0.5) * 2.0 / n
+            out.append(levels[(i + 2 * j) % 5] if cx * cx + cy * cy <= 1.0 else 0.0)
+    return tuple(out)
+
+
+@pytest.mark.parametrize("ext", [".src", ".csv", ".txt", ".json"])
+def test_source_map_round_trips_for_every_format(tmp_path, ext):
+    source = Source.pixel(_grayscale_pixels(5))
+    path = tmp_path / f"shape{ext}"
+    n = write_source_map(path, source)
+    assert n == 5
+    back = read_source_map(path)
+    assert back.kind == "pixel" and back.pixel_n == 5
+    assert np.allclose(back.pixels, source.pixels, atol=1e-6)
+    assert back == source
+
+
+def test_src_file_is_a_documented_plain_matrix(tmp_path):
+    source = Source.pixel(_grayscale_pixels(5))
+    path = tmp_path / "shape.src"
+    write_source_map(path, source)
+    text = path.read_text(encoding="utf-8")
+    assert "src-v1" in text and "grid: 5 x 5" in text and "top_first" in text
+    data = np.loadtxt(path, comments="#")          # the format is meant to be read by ordinary tools too
+    assert data.shape == (5, 5)
+    # Row 0 of the file is +sigma_y; our internal pixels store row 0 = lowest sy, so the file is the flipped grid.
+    internal = np.asarray(source.pixels).reshape(5, 5)
+    assert np.allclose(data, internal[::-1, :], atol=1e-6)
+
+
+def test_parametric_source_is_exported_as_a_sampled_map(tmp_path):
+    source = Source.quasar(0.6, 0.9)
+    path = tmp_path / "quasar.src"
+    n = write_source_map(path, source)
+    assert n == EXPORT_GRID
+    assert "quasar" in path.read_text(encoding="utf-8")
+    back = read_source_map(path)
+    assert back.kind == "pixel" and back.pixel_n == EXPORT_GRID
+    assert back(*_point(0.75, 45.0)) == 1.0           # a pole survives the sampling
+    assert back(0.0, 0.0) == 0.0                      # so does the dark centre
+    assert back(*_point(0.75, 0.0)) == 0.0
+
+
+def test_reader_accepts_plain_orientations_labeled_csv_and_dimension_headers(tmp_path):
+    plain = tmp_path / "plain.txt"
+    plain.write_text("Illumination source map\n1 1 1\n0 0 0\n0 0 0\n", encoding="utf-8")
+    top_first = read_source_map(plain)
+    assert top_first.pixel_n == 3
+    assert top_first.pixels[-3:] == (1.0, 1.0, 1.0) and top_first.pixels[:3] == (0.0, 0.0, 0.0)
+
+    y_up = tmp_path / "yup.src"
+    y_up.write_text("# orientation: bottom_first\n1 1 1\n0 0 0\n0 0 0\n", encoding="utf-8")
+    bottom_first = read_source_map(y_up)
+    assert bottom_first.pixels[:3] == (1.0, 1.0, 1.0) and bottom_first.pixels[-3:] == (0.0, 0.0, 0.0)
+
+    sized = tmp_path / "sized.src"
+    sized.write_text("3 3\n0 0 0\n0 255 0\n0 0 0\n", encoding="utf-8")
+    scaled = read_source_map(sized)
+    assert scaled.pixel_n == 3 and scaled.pixels[4] == 1.0 and max(scaled.pixels) == 1.0
+
+    single = tmp_path / "single.src"
+    single.write_text("3\n0 1 0\n1 1 1\n0 1 0\n", encoding="utf-8")
+    solo = read_source_map(single)
+    assert solo.pixel_n == 3 and sum(solo.pixels) == 5.0
+
+    labeled = tmp_path / "labeled.csv"
+    labeled.write_text(", -0.6667, 0.0, 0.6667\n"
+                       "-0.6667, 0, 0, 0\n"
+                       "0.0, 0, 1, 0\n"
+                       "0.6667, 0, 0, 0\n", encoding="utf-8")
+    table = read_source_map(labeled)
+    assert table.pixel_n == 3 and table.pixels[4] == 1.0 and sum(table.pixels) == 1.0
+
+    payload = tmp_path / "flat.json"
+    payload.write_text(json.dumps({"grid": [3, 3], "values": [0, 0, 0, 0, 1, 0, 0, 0, 0]}), encoding="utf-8")
+    flat = read_source_map(payload)
+    assert flat.pixel_n == 3 and flat.pixels[4] == 1.0
+
+
+def test_source_map_reader_rejects_unusable_files(tmp_path):
+    cases = {
+        "empty.src": "",
+        "zeros.src": "0 0 0\n0 0 0\n0 0 0\n",
+        "ragged.src": "1 2 3\n4 5\n6 7 8\n",
+        "nonsquare.src": "1 2 3\n4 5 6\n",
+        "nan.src": "1 nan 0\n0 0 0\n0 0 0\n",
+        "wrong_grid.src": "# grid: 5 x 5\n0 0 0\n0 1 0\n0 0 0\n",
+        "tiny.src": "1 0\n0 1\n",
+        "bad.csv": "1,2,3\n4,oops,6\n7,8,9\n",
+        "bad.json": "{not json",
+        "shape.json": json.dumps({"grid": [3, 3], "values": [[1, 2], [3, 4]]}),
+    }
+    for name, text in cases.items():
+        path = tmp_path / name
+        path.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError):
+            read_source_map(path)
+    with pytest.raises(ValueError):
+        read_source_map(tmp_path / "unknown.png")
+
+
+def test_resample_pixels_keeps_the_pupil_mask_and_area():
+    base = default_pixels(11)
+    assert resample_pixels(base, 11) == base
+    up = resample_pixels(base, 21)
+    assert pixel_n_of(up) == 21 and len(up) == 21 * 21
+    arr = np.asarray(up)
+    assert arr.min() >= 0.0 and arr.max() == pytest.approx(1.0)
+    axis = -1.0 + (np.arange(21) + 0.5) * 2.0 / 21
+    cx, cy = np.meshgrid(axis, axis)
+    assert np.all(arr.reshape(21, 21)[cx * cx + cy * cy > 1.0] == 0.0)
+    assert abs(float(arr.mean()) - float(np.asarray(base).mean())) < 0.04
+    with pytest.raises(ValueError):
+        resample_pixels(base, 1)
+
+
+def test_pixel_n_tracks_the_grid_shape():
+    assert Source.pixel(default_pixels(9)).pixel_n == 9
+    assert Source.pixel((1.0, 2.0, 3.0)).pixel_n == 0
+    assert Source.conventional(0.5).pixel_n == 0
+    assert source_text(Source.pixel(default_pixels(9))).startswith("pixel 9x9")
+
+
+def test_cli_source_file_override_reaches_the_report(tmp_path):
+    from noviceopc.cli import main
+
+    source_path = tmp_path / "disk.src"
+    write_source_map(source_path, Source.pixel(default_pixels(5)))
+    report = tmp_path / "pw.json"
+    code = main(["pw", "--case", "isolated_line", "--source-file", str(source_path), "--dose", "1.0",
+                 "--defocus", "0", "--no-mef", "--report", str(report), "-q"])
+    assert code == 0
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["process"]["source"].startswith("pixel 5x5")
+
+
+def test_cli_rejects_both_source_flags(capsys):
+    from noviceopc.cli import main
+
+    assert main(["pw", "--case", "isolated_line", "--source", "gaussian:sigma=0.2",
+                 "--source-file", "x.src"]) == 2
+    assert "mutually exclusive" in capsys.readouterr().err

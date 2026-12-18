@@ -894,3 +894,105 @@ def test_choosing_a_node_syncs_the_source_form_and_preview(win):
     assert panel.cmb_node.currentData() == "node_45"             # the extended source still matches the preset
     panel.cancel_reanchor()
     win.canvas._timer.stop()
+
+
+def test_pixel_brush_intensity_and_grid_size_are_adjustable(win):
+    from PySide6.QtGui import QMouseEvent
+
+    from noviceopc.gui.panels.params import PIXEL_SETTLE_MS
+    from noviceopc.process.source import PIXEL_N
+
+    panel, view = win.params, win.params.source_view
+    panel.cmb_source.setCurrentIndex(panel.cmb_source.findData("pixel"))
+    assert panel.sp_brush.isVisibleTo(panel) and panel.sp_pixel_grid.isVisibleTo(panel)
+    assert panel.sp_pixel_grid.value() == PIXEL_N
+    panel.sp_brush.setValue(0.5)
+    assert view.brush == pytest.approx(0.5)
+
+    view.resize(320, 186)
+    source = win.canvas.engine.imager.source
+    lit = list(source.pixels).index(1.0)
+    n = view.source.pixel_n
+    j, i = divmod(lit, n)
+    pos = view._to_screen(-1.0 + (i + 0.5) * 2.0 / n, -1.0 + (j + 0.5) * 2.0 / n, view._plot_rect())
+    press = QMouseEvent(QMouseEvent.Type.MouseButtonPress, pos, pos, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    release = QMouseEvent(QMouseEvent.Type.MouseButtonRelease, pos, pos, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    view.mousePressEvent(press)
+    view.mouseReleaseEvent(release)
+    assert view.source.pixels[lit] == pytest.approx(0.5)          # the brush writes grayscale, not just 0/1
+    assert win.canvas.engine.imager.source.pixels[lit] == 1.0
+    _pump(PIXEL_SETTLE_MS / 1000.0 + 0.2)
+    assert win.canvas.engine.imager.source.pixels[lit] == pytest.approx(0.5)
+    panel.cancel_reanchor()
+    win.canvas._timer.stop()
+
+    panel.sp_pixel_grid.setValue(5)                               # resample to a coarser grid
+    assert view.source.pixel_n == 5 and len(panel._pixels) == 25
+    assert panel._pixel_timer.isActive()
+    assert win.canvas.engine.imager.source.pixel_n == PIXEL_N      # not until the grid change settles
+    _pump(PIXEL_SETTLE_MS / 1000.0 + 0.2)
+    assert win.canvas.engine.imager.source.pixel_n == 5
+    assert view.grab().width() > 0
+    panel.cancel_reanchor()
+    win.canvas._timer.stop()
+
+
+def test_source_file_import_and_export_from_the_panel(win, tmp_path, monkeypatch):
+    from noviceopc.gui.panels import params as params_mod
+    from noviceopc.process.source import EXPORT_GRID, Source, default_pixels
+    from noviceopc.process.source_io import read_source_map, write_source_map
+
+    panel = win.params
+    panel.cmb_source.setCurrentIndex(panel.cmb_source.findData("annular"))
+    panel.cancel_reanchor()
+    win.canvas._timer.stop()
+
+    src_path = tmp_path / "imported.src"
+    imported = Source.pixel(default_pixels(5))
+    write_source_map(src_path, imported)
+    monkeypatch.setattr(params_mod.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(src_path), "")))
+    panel.btn_load_source.click()
+    assert panel.cmb_source.currentData() == "pixel"
+    assert panel.sp_pixel_grid.value() == 5
+    assert win.canvas.engine.imager.source.kind == "pixel"
+    assert win.canvas.engine.imager.source.pixel_n == 5
+    assert panel.source_view.source is not None and panel.source_view.source.pixel_n == 5
+    assert np.allclose(win.canvas.engine.imager.source.pixels, imported.pixels)
+    assert "已载入" in win.statusBar().currentMessage()
+    panel.cancel_reanchor()
+    win.canvas._timer.stop()
+
+    out_pixel = tmp_path / "pixels.src"
+    monkeypatch.setattr(params_mod.QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(out_pixel), "")))
+    panel.btn_save_source.click()
+    back = read_source_map(out_pixel)
+    assert back.pixel_n == 5 and np.allclose(back.pixels, imported.pixels, atol=1e-6)
+    assert "已导出" in win.statusBar().currentMessage()
+
+    panel.cmb_source.setCurrentIndex(panel.cmb_source.findData("quasar"))
+    panel.cancel_reanchor()
+    win.canvas._timer.stop()
+    out_q = tmp_path / "quasar.src"
+    monkeypatch.setattr(params_mod.QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(out_q), "")))
+    panel.btn_save_source.click()
+    sampled = read_source_map(out_q)
+    assert sampled.kind == "pixel" and sampled.pixel_n == EXPORT_GRID
+    assert max(sampled.pixels) == pytest.approx(1.0)
+    assert "已导出" in win.statusBar().currentMessage()
+
+
+def test_importing_a_bad_source_file_keeps_the_previous_source(win, tmp_path, monkeypatch):
+    from noviceopc.gui.panels import params as params_mod
+
+    panel = win.params
+    bad = tmp_path / "bad.src"
+    bad.write_text("1 2\n", encoding="utf-8")
+    warnings: list[tuple] = []
+    monkeypatch.setattr(params_mod.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(bad), "")))
+    monkeypatch.setattr(params_mod.QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a)))
+    before_kind = panel.cmb_source.currentData()
+    before_pixels = tuple(panel._pixels)
+    panel.btn_load_source.click()
+    assert warnings
+    assert panel.cmb_source.currentData() == before_kind
+    assert tuple(panel._pixels) == before_pixels
