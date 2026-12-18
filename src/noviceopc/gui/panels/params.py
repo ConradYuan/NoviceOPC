@@ -29,6 +29,7 @@ from .source_view import SourceView
 
 SOURCE_KINDS = KINDS
 REANCHOR_DELAY_MS = 600        # how long to wait after the last optics edit before re-anchoring the threshold
+PIXEL_SETTLE_MS = 500          # freeform painting: re-image once the brush has been still for this long
 
 FIELD_LABELS = {
     "sigma": "param.sigma",
@@ -170,6 +171,13 @@ class ParamsPanel(QWidget):
         self._timer.setSingleShot(True)
         self._timer.setInterval(REANCHOR_DELAY_MS)
         self._timer.timeout.connect(self.reanchorRequested.emit)
+        # Painting cells only moves the preview; the kernel rebuild (and the anchor that follows it) is expensive, so
+        # it waits until the brush stops instead of running on every click or mouse release.
+        self._pixel_timer = QTimer(self)
+        self._pixel_timer.setSingleShot(True)
+        self._pixel_timer.setInterval(PIXEL_SETTLE_MS)
+        self._pixel_timer.timeout.connect(self._on_pixel_settled)
+        self._interactive = True
         self._sync_rows()
 
     # ------------------------------------------------------------------ state
@@ -192,6 +200,7 @@ class ParamsPanel(QWidget):
 
     def sync(self, engine: PreviewEngine) -> None:
         """Show what `engine` was built with, without any of it looking like a user edit."""
+        self._pixel_timer.stop()
         src = as_source(engine.imager.source)
         if src.kind == "pixel" and len(src.pixels) == PIXEL_N * PIXEL_N:
             self._pixels = tuple(float(v) for v in src.pixels)
@@ -249,7 +258,10 @@ class ParamsPanel(QWidget):
 
     def set_interactive(self, on: bool) -> None:
         """Lock the node combo while an engine is being built, so nothing can ask for a second one."""
+        self._interactive = on
         self.cmb_node.setEnabled(on)
+        if not on:
+            self._pixel_timer.stop()
 
     def schedule_reanchor(self) -> None:
         """The anchored threshold is only valid for the optics it was computed with -- focus excepted, since the anchor
@@ -261,6 +273,7 @@ class ParamsPanel(QWidget):
 
     # ------------------------------------------------------------------ edits
     def _on_any_edited(self) -> None:
+        self._pixel_timer.stop()                    # an immediate edit already carries the painted pixels
         self._refresh_preview()
         self.opticsEdited.emit()
 
@@ -290,6 +303,7 @@ class ParamsPanel(QWidget):
         self._on_any_edited()
 
     def _on_kind_changed(self, _index: int) -> None:
+        self._pixel_timer.stop()
         kind = self.cmb_source.currentData()
         for field, value in KIND_DEFAULTS.get(kind, {}).items():
             widget = self._field_widgets.get(field)
@@ -307,10 +321,15 @@ class ParamsPanel(QWidget):
     def _on_pixels_edited(self) -> None:
         if self.source_view.source is not None:
             self._pixels = tuple(float(v) for v in self.source_view.source.pixels)
+            self._pixel_timer.start()               # restart: each further cell pushes the recompute out
 
     def _on_pixels_committed(self) -> None:
-        self._refresh_preview()
-        self.opticsEdited.emit()
+        if self._pixel_timer.isActive():
+            self._pixel_timer.start()               # count the settle time from the mouse release, not the last cell
+
+    def _on_pixel_settled(self) -> None:
+        if self._interactive:
+            self.opticsEdited.emit()
 
     def _refresh_preview(self) -> None:
         self.source_view.set_source(self._current_source())

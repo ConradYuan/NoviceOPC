@@ -95,7 +95,7 @@ ZH: dict[str, str] = {
     "orient.x": "X 向（沿 x 轴）",
     "orient.y": "Y 向（沿 y 轴）",
     "source.hint": "光源在瞳孔上的强度分布（σ 单位）：圆心是光轴，横轴 σx、纵轴 σy，虚线圆是瞳孔边界 σ = 1。",
-    "source.pixel_hint": "在预览图上涂画：左键点亮像素格，右键擦除；松开鼠标后按新光源重新成像。",
+    "source.pixel_hint": "在预览图上涂画：左键点亮像素格，右键擦除；停止绘制约 0.5 秒后再按新光源重新成像。",
     "case.load": "载入案例",
     "case.list": "教学案例",
     "layer.hint": "「显示」只影响画布。「目标」的层要被印出来，EPE 对它们量；「辅助」的层是 SRAF——只进掩模，"
@@ -312,7 +312,7 @@ EN: dict[str, str] = {
     "source.hint": "Source intensity in the pupil (sigma units): centre = optical axis, horizontal σx, vertical σy, "
                    "dashed circle = pupil edge σ = 1.",
     "source.pixel_hint": "Paint on the preview: left-click or drag to light a cell, right-click or drag to erase. The "
-                         "image updates when you release the mouse.",
+                         "image is recomputed about 0.5 s after you stop painting.",
     "case.load": "Load case",
     "case.list": "Teaching cases",
     "layer.hint": "Visible only affects the canvas. A Target layer is geometry that should print, and the EPE is "

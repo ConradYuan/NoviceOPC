@@ -770,9 +770,10 @@ def test_annular_has_a_real_ring_after_switching_from_conventional(win):
     win.canvas._timer.stop()
 
 
-def test_painting_a_freeform_pixel_source_updates_the_engine_on_release(win):
+def test_painting_a_freeform_pixel_source_recomputes_after_the_brush_settles(win):
     from PySide6.QtGui import QMouseEvent
 
+    from noviceopc.gui.panels.params import PIXEL_SETTLE_MS
     from noviceopc.process.source import PIXEL_N
 
     panel, view = win.params, win.params.source_view
@@ -796,16 +797,89 @@ def test_painting_a_freeform_pixel_source_updates_the_engine_on_release(win):
     view.mousePressEvent(event(QMouseEvent.Type.MouseButtonPress, Qt.RightButton))
     assert win.canvas.engine.imager.source.pixels[lit] == 1.0     # press only updates the preview
     assert view.source.pixels[lit] == 0.0
+    assert panel._pixel_timer.isActive()
     view.mouseReleaseEvent(event(QMouseEvent.Type.MouseButtonRelease, Qt.RightButton))
-    assert win.canvas.engine.imager.source.pixels[lit] == 0.0    # release rebuilds the imager
+    assert win.canvas.engine.imager.source.pixels[lit] == 1.0     # release still only arms the settle timer
+    assert panel._pixel_timer.isActive()
+    _pump(PIXEL_SETTLE_MS / 1000.0 + 0.2)
+    assert win.canvas.engine.imager.source.pixels[lit] == 0.0     # recomputed once the brush was still
+    assert not panel._pixel_timer.isActive()
     assert float(view.intensity()[int((cy + 1.12) / 2.24 * (view.intensity().shape[0] - 1)),
                                   int((cx + 1.12) / 2.24 * (view.intensity().shape[1] - 1))]) == 0.0
+    panel.cancel_reanchor()                                     # do not let the 600 ms re-anchor fire mid-test
+    win.canvas._timer.stop()
 
     view.mousePressEvent(event(QMouseEvent.Type.MouseButtonPress, Qt.LeftButton))
     view.mouseReleaseEvent(event(QMouseEvent.Type.MouseButtonRelease, Qt.LeftButton))
+    assert win.canvas.engine.imager.source.pixels[lit] == 0.0
+    _pump(PIXEL_SETTLE_MS / 1000.0 + 0.2)
     assert win.canvas.engine.imager.source.pixels[lit] == 1.0
     assert view.grab().width() > 0
     panel.cancel_reanchor()
+    win.canvas._timer.stop()
+
+
+def test_rapid_pixel_strokes_are_coalesced_into_one_recompute(win):
+    from PySide6.QtGui import QMouseEvent
+
+    from noviceopc.gui.panels.params import PIXEL_SETTLE_MS
+    from noviceopc.process.source import PIXEL_N
+
+    panel, view = win.params, win.params.source_view
+    panel.cmb_source.setCurrentIndex(panel.cmb_source.findData("pixel"))
+    calls: list[int] = []
+    panel.opticsEdited.connect(lambda: calls.append(1))
+    source = win.canvas.engine.imager.source
+    pixels = list(source.pixels)
+    lit = [k for k, v in enumerate(pixels) if v > 0]
+    first, second = lit[0], lit[-1]
+    view.resize(320, 186)
+    rect = view._plot_rect()
+
+    def click(index, button):
+        j, i = divmod(index, PIXEL_N)
+        pos = view._to_screen(-1.0 + (i + 0.5) * 2.0 / PIXEL_N, -1.0 + (j + 0.5) * 2.0 / PIXEL_N, rect)
+        view.mousePressEvent(QMouseEvent(QMouseEvent.Type.MouseButtonPress, pos, pos, button, button, Qt.NoModifier))
+        view.mouseReleaseEvent(QMouseEvent(QMouseEvent.Type.MouseButtonRelease, pos, pos, button, button,
+                                           Qt.NoModifier))
+
+    click(first, Qt.RightButton)
+    click(second, Qt.RightButton)
+    assert not calls                                            # both strokes happen inside one settle window
+    assert win.canvas.engine.imager.source.pixels[first] == 1.0
+    assert panel._pixel_timer.isActive()
+    _pump(PIXEL_SETTLE_MS / 1000.0 + 0.2)
+    assert len(calls) == 1                                     # one recompute for the whole burst
+    after = win.canvas.engine.imager.source
+    assert after.kind == "pixel" and after.pixels[first] == 0.0 and after.pixels[second] == 0.0
+    assert not panel._pixel_timer.isActive()
+    panel.cancel_reanchor()
+    win.canvas._timer.stop()
+
+
+def test_switching_kind_cancels_a_pending_pixel_recompute(win):
+    from PySide6.QtGui import QMouseEvent
+
+    from noviceopc.gui.panels.params import PIXEL_SETTLE_MS
+    from noviceopc.process.source import PIXEL_N
+
+    panel, view = win.params, win.params.source_view
+    panel.cmb_source.setCurrentIndex(panel.cmb_source.findData("pixel"))
+    source = win.canvas.engine.imager.source
+    lit = list(source.pixels).index(1.0)
+    view.resize(320, 186)
+    j, i = divmod(lit, PIXEL_N)
+    pos = view._to_screen(-1.0 + (i + 0.5) * 2.0 / PIXEL_N, -1.0 + (j + 0.5) * 2.0 / PIXEL_N, view._plot_rect())
+    view.mousePressEvent(QMouseEvent(QMouseEvent.Type.MouseButtonPress, pos, pos, Qt.RightButton, Qt.RightButton,
+                                     Qt.NoModifier))
+    view.mouseReleaseEvent(QMouseEvent(QMouseEvent.Type.MouseButtonRelease, pos, pos, Qt.RightButton, Qt.RightButton,
+                                       Qt.NoModifier))
+    assert panel._pixel_timer.isActive()
+    panel.cmb_source.setCurrentIndex(panel.cmb_source.findData("annular"))
+    assert not panel._pixel_timer.isActive()
+    panel.cancel_reanchor()
+    _pump(PIXEL_SETTLE_MS / 1000.0 + 0.15)
+    assert win.canvas.engine.imager.source.kind == "annular"    # the stale pixel commit never fired
     win.canvas._timer.stop()
 
 

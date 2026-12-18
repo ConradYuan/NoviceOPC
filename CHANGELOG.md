@@ -11,7 +11,8 @@
   十字四极（0/90°）、五极（四极 + 中心极）、多极（N 极，任意旋转，可加中心极）、高斯、椭圆 / 椭圆环、自由像素；
   表单按 `process.source.KIND_FIELDS` 只显示当前形状读取的参数（σ、σ_in/σ_out、扇区张角、旋转角、极数、中心极半径、
   轴比），并实时画出瞳孔面（σ 单位）上的光源强度分布（虚线圆 = 瞳孔边界 σ = 1）。自由像素可在预览上用左键点亮、
-  右键擦除，松开鼠标后重新成像。扩展光源是 vendor `Source` 的子类，内核源码未改；`node_matching` 等值判断按形状
+  右键擦除，预览实时更新；成像内核重算做了防抖——停止绘制约 0.5 秒后才重算一次，连续涂画或快速连点合并为一次。
+  扩展光源是 vendor `Source` 的子类，内核源码未改；`node_matching` 等值判断按形状
   签名比较，编辑后仍认得出节点预设。
 - **`--source SPEC` 命令行覆盖**：`opc` / `simulate` / `pw` 支持 `--source KIND[:key=value,...]`（例如
   `quasar:sigma_in=0.6,sigma_out=0.9,opening=30,rotate=45`、`multipole:poles=6`、`gaussian:sigma=0.2`），

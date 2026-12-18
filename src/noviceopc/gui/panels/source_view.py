@@ -5,7 +5,8 @@ intensity is evaluated with the same `source(sx, sy)` the imager calls, so what 
 are built from -- for Gaussian and freeform sources too, not just the analytic rings.
 
 For the freeform (`pixel`) kind the plot is also the editor: left-click or drag lights a cell, right-click or drag
-erases it. The preview follows every cell; the heavier rebuild of the imaging kernels waits for the mouse release."""
+erases it. The preview follows every cell; the heavier rebuild of the imaging kernels is debounced by the panel until
+the brush has been still for a moment (neither every click nor every release triggers it on its own)."""
 from __future__ import annotations
 
 import math
@@ -51,7 +52,7 @@ class SourceView(QWidget):
     """Pupil-plane source intensity, with point-and-paint editing for the freeform pixel kind."""
 
     pixelsEdited = Signal()        # a cell changed: update preview / panel state
-    editCommitted = Signal()       # mouse released: rebuild the engine with the new source
+    editCommitted = Signal()       # mouse released: lets the panel count its settle delay from here
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
