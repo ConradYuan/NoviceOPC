@@ -19,14 +19,10 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
-    QDoubleSpinBox,
-    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QPushButton,
-    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -49,7 +45,6 @@ class LayersPanel(QWidget):
     visibilityChanged = Signal()
     simulationChanged = Signal()          # the target / assist split changed; both sets have to be read again
     resultLayersChanged = Signal(bool, bool, bool)      # (target, mask, contour) drawn
-    placeAssistsRequested = Signal(float, float, int)   # bar width (nm), edge gap (nm), bars per edge
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -81,37 +76,6 @@ class LayersPanel(QWidget):
         inner.addLayout(row)
         inner.addWidget(self.lbl_results_hint)
         lay.addWidget(self.grp_results)
-
-        self.grp_sraf = QGroupBox(self)
-        self.lbl_sraf_width = QLabel(self)
-        self.sp_sraf_width = QDoubleSpinBox(self)
-        self.sp_sraf_width.setRange(8.0, 120.0)
-        self.sp_sraf_width.setSuffix(" nm")
-        self.sp_sraf_width.setValue(40.0)
-        self.lbl_sraf_bars = QLabel(self)
-        self.sp_sraf_bars = QSpinBox(self)
-        self.sp_sraf_bars.setRange(1, 6)
-        self.sp_sraf_bars.setValue(2)
-        self.lbl_sraf_distance = QLabel(self)
-        self.sp_sraf_distance = QDoubleSpinBox(self)
-        self.sp_sraf_distance.setRange(40.0, 400.0)
-        self.sp_sraf_distance.setSuffix(" nm")
-        self.sp_sraf_distance.setValue(150.0)
-        self.btn_sraf = QPushButton(self)
-        self.btn_sraf.clicked.connect(lambda: self.placeAssistsRequested.emit(
-            self.sp_sraf_width.value(), self.sp_sraf_distance.value(), self.sp_sraf_bars.value()))
-        self.lbl_sraf_hint = QLabel(self)
-        self.lbl_sraf_hint.setWordWrap(True)
-        form = QGridLayout(self.grp_sraf)
-        form.addWidget(self.lbl_sraf_width, 0, 0)
-        form.addWidget(self.sp_sraf_width, 0, 1)
-        form.addWidget(self.lbl_sraf_bars, 0, 2)
-        form.addWidget(self.sp_sraf_bars, 0, 3)
-        form.addWidget(self.lbl_sraf_distance, 1, 0)
-        form.addWidget(self.sp_sraf_distance, 1, 1)
-        form.addWidget(self.btn_sraf, 1, 2, 1, 2)
-        form.addWidget(self.lbl_sraf_hint, 2, 0, 1, 4)
-        lay.addWidget(self.grp_sraf)
         self._keys: list[Layer] = []
 
     # ------------------------------------------------------------------ state
@@ -189,9 +153,3 @@ class LayersPanel(QWidget):
         self.chk_mask.setText(tr("layer.mask"))
         self.chk_contour.setText(tr("layer.contour"))
         self.lbl_results_hint.setText(tr("layer.results_hint"))
-        self.grp_sraf.setTitle(tr("layer.sraf"))
-        self.lbl_sraf_width.setText(tr("layer.sraf_width"))
-        self.lbl_sraf_distance.setText(tr("layer.sraf_distance"))
-        self.lbl_sraf_bars.setText(tr("layer.sraf_bars"))
-        self.btn_sraf.setText(tr("layer.sraf_place"))
-        self.lbl_sraf_hint.setText(tr("layer.sraf_hint"))

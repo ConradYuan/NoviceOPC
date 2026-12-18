@@ -26,6 +26,7 @@ ZH: dict[str, str] = {
     "tab.params": "参数",
     "tab.cases": "案例",
     "tab.layers": "图层",
+    "tab.sraf": "辅助图形",
     "tab.window": "工艺窗口",
     "tab.history": "实验记录",
     "tab.glossary": "术语",
@@ -124,18 +125,33 @@ ZH: dict[str, str] = {
     "layer.contour": "印制轮廓",
     "layer.results_hint": "目标 → 加碎片位移、再叠上辅助图形，得到掩模 → 掩模印出轮廓。开关只影响显示，不改结果；"
                           "关掉掩模后碎片也选不中。",
-    "layer.sraf": "辅助图形（SRAF）",
-    "layer.sraf_width": "条宽",
-    "layer.sraf_distance": "距边",
-    "layer.sraf_bars": "每边根数",
-    "layer.sraf_place": "放置辅助条",
-    "layer.sraf_hint": "按规则在自由空间足够的边旁放平行条，落在「目标层的 datatype + 1」，并自动勾成辅助层。"
-                       "条只进掩模，不碎片化、不量 EPE。",
+    "sraf.hint": "辅助图形（SRAF）只进掩模改变空中像，不碎片化、不量 EPE。选一种形式、调好参数后点「放置辅助图形」："
+                 "结果落在「目标层的 datatype + 1」（已有辅助层就放回去）并自动勾成辅助层。所有形式都会避让目标与"
+                 "彼此，再经过可印性检查——会印出来的图形逐轮收窄，低于 24 nm 则丢弃。",
+    "sraf.form": "辅助形式",
+    "sraf.form.bar": "长条（沿边平行）",
+    "sraf.form.corner": "方形角部（corner）",
+    "sraf.form.dot": "圆点角部",
+    "sraf.form.line_end": "线端横条",
+    "sraf.param.width": "宽度",
+    "sraf.param.distance": "距边 / 距端",
+    "sraf.param.max_bars": "每边根数",
+    "sraf.param.size": "边长 / 直径",
+    "sraf.param.gap": "距角",
+    "sraf.param.overhang": "两端外伸",
+    "sraf.place": "放置辅助图形",
+    "sraf.hint.bar": "在自由空间足够的边旁平行放 1–6 根长条：首根距边 distance、宽 width，条比边两端各缩 30 nm；"
+                     "靠近其它图形或辅助条时自动放弃后面的条。",
+    "sraf.hint.corner": "在每个外凸角的对角外侧放一个方形辅助块：边长 size、距角 gap；曼哈顿拐角的方形与两条边对齐，"
+                        "斜角沿角平分线放。",
+    "sraf.hint.dot": "在每个外凸角的对角外侧放一个圆点（16 边近似）：直径 size、距角 gap。",
+    "sraf.hint.line_end": "在每条线端短边（两端都是凸角的边）外侧放一根平行于线端的横条：宽 width、距端 distance、"
+                          "两端各外伸 overhang。",
     "status.placing_sraf": "正在放置辅助图形…",
-    "msg.sraf_placed": "已放置 {n} 根辅助条到 {layer}",
+    "msg.sraf_placed": "已放置 {n} 个辅助图形到 {layer}",
     "msg.sraf_reverted": "没有放上：仿真网格会超出上限，布局已还原。",
-    "msg.sraf_none": "没有哪条边前方的自由空间够放辅助条；布局没有改动。",
-    "msg.sraf_no_target": "先有一层目标图形，才知道往哪里放辅助条。",
+    "msg.sraf_none": "没有找到可放辅助图形的位置；布局没有改动。",
+    "msg.sraf_no_target": "先有一层目标图形，才知道往哪里放辅助图形。",
     "msg.sraf_failed": "放置辅助图形失败：{error}",
     "msg.no_layer": "至少要保留一层参与模拟。",
     "msg.no_target": "至少要保留一层作为目标图形：辅助层只进掩模，不能单独仿真。",
@@ -251,6 +267,7 @@ EN: dict[str, str] = {
     "tab.params": "Parameters",
     "tab.cases": "Cases",
     "tab.layers": "Layers",
+    "tab.sraf": "SRAF",
     "tab.window": "Process window",
     "tab.history": "History",
     "tab.glossary": "Glossary",
@@ -355,19 +372,38 @@ EN: dict[str, str] = {
     "layer.results_hint": "Target, plus the fragment shifts and the assist bars, gives the mask; the mask prints the "
                           "contour. The switches only change the view, never the result; with the mask off the "
                           "fragments cannot be picked.",
-    "layer.sraf": "Assist features (SRAF)",
-    "layer.sraf_width": "Bar width",
-    "layer.sraf_distance": "Edge gap",
-    "layer.sraf_bars": "Bars per edge",
-    "layer.sraf_place": "Place assist bars",
-    "layer.sraf_hint": "Places parallel bars next to every edge with enough free space, on the target layer's "
-                       "datatype + 1, then ticks that layer as Assist. The bars are in the mask only: no fragments, "
-                       "no EPE.",
+    "sraf.hint": "Assist features (SRAFs) go into the mask and change the aerial image; they are never fragmented and "
+                 "have no EPE. Pick a form, set its parameters and click Place: the assists land on the target layer's "
+                 "datatype + 1 (or the existing assist layer) and that layer is ticked as Assist. Every form keeps "
+                 "clear of the target and of each other, then passes a printability check: printing shapes are "
+                 "narrowed pass by pass and dropped below 24 nm.",
+    "sraf.form": "Assist form",
+    "sraf.form.bar": "Long bars (parallel to edges)",
+    "sraf.form.corner": "Square corner",
+    "sraf.form.dot": "Round dot",
+    "sraf.form.line_end": "Line-end bar",
+    "sraf.param.width": "Width",
+    "sraf.param.distance": "Edge / end gap",
+    "sraf.param.max_bars": "Bars per edge",
+    "sraf.param.size": "Side / diameter",
+    "sraf.param.gap": "Corner gap",
+    "sraf.param.overhang": "End overhang",
+    "sraf.place": "Place assist features",
+    "sraf.hint.bar": "Places 1-6 parallel bars next to every edge with enough free space: the first bar sits distance "
+                     "from the edge, is width wide and 30 nm shorter at each end; a bar that comes too close to "
+                     "another feature or bar stops the remaining bars of that edge.",
+    "sraf.hint.corner": "Places one square block diagonally outside every convex corner: side size, closest point gap "
+                        "from the corner. Manhattan corners align with the two edges; oblique corners use the "
+                        "bisector.",
+    "sraf.hint.dot": "Places one round dot (16-gon) diagonally outside every convex corner: diameter size, closest "
+                     "point gap from the corner.",
+    "sraf.hint.line_end": "Places a bar parallel to every line-end edge (a short edge between two convex corners), "
+                          "width wide, distance beyond the edge and overhanging overhang at both ends.",
     "status.placing_sraf": "Placing assist features…",
-    "msg.sraf_placed": "Placed {n} assist bar(s) on {layer}",
+    "msg.sraf_placed": "Placed {n} assist feature(s) on {layer}",
     "msg.sraf_reverted": "Not placed: the simulation grid would exceed its limit, so the layout was left as it was.",
-    "msg.sraf_none": "No edge has enough free space in front of it for an assist bar; the layout is unchanged.",
-    "msg.sraf_no_target": "A target layer has to exist first: that is what the bars go beside.",
+    "msg.sraf_none": "No corner or edge had room for an assist feature; the layout is unchanged.",
+    "msg.sraf_no_target": "A target layer has to exist first: that is what the assists go beside.",
     "msg.sraf_failed": "Placing assist features failed: {error}",
     "msg.no_layer": "At least one layer has to stay in the simulation.",
     "msg.no_target": "At least one layer has to stay a target: an assist layer is only in the mask and cannot be "

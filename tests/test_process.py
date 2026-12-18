@@ -121,3 +121,34 @@ def test_assist_key_reuses_an_assist_layer_already_beside_the_target():
     assert process.assist_key(case.target(), occupied=[(1, 0)], existing=[]) == (1, 1)
     assert process.assist_key(case.target(), occupied=[(1, 0), (1, 1)], existing=[]) == (1, 2)
 
+
+
+def test_place_assists_supports_corner_dot_and_line_end_forms():
+    case = process.case_by_key("isolated_line")
+    target, model, key = case.target(), case.recipe.process_model(), (1, 7)
+
+    corners = process.place_assists(target, model, form="corner", options={"size": 40.0, "gap": 20.0}, layer=key)
+    assert len(corners) == 4
+    assert all(p.key == key for p in corners)
+    assert all(abs((p.bbox[2] - p.bbox[0]) - (p.bbox[3] - p.bbox[1])) < 1e-6 for p in corners)  # squares
+    assert all(p.bbox[0] > 45.0 or p.bbox[2] < -45.0 for p in corners)      # diagonal outside the 90 nm line
+
+    dots = process.place_assists(target, model, form="dot", options={"size": 36.0, "gap": 20.0}, layer=key)
+    assert len(dots) == 4 and all(p.key == key for p in dots)
+    assert all(900.0 < p.area < 1100.0 for p in dots)                       # 16-gon of diameter 36, not a square
+
+    ends = process.place_assists(target, model, form="line_end",
+                                 options={"width": 25.0, "distance": 25.0, "overhang": 10.0}, layer=key)
+    assert len(ends) == 2                                                   # top and bottom line ends
+    assert all(p.key == key for p in ends)
+    assert all(abs((p.bbox[2] - p.bbox[0]) - 110.0) < 1e-6 for p in ends)  # 90 nm edge + 2 x 10 nm overhang
+    assert all(abs((p.bbox[3] - p.bbox[1]) - 25.0) < 1e-6 for p in ends)
+
+
+def test_place_assists_rejects_an_unknown_form_or_parameter():
+    case = process.case_by_key("isolated_line")
+    target, model = case.target(), case.recipe.process_model()
+    with pytest.raises(ValueError):
+        process.place_assists(target, model, form="star")
+    with pytest.raises(ValueError):
+        process.place_assists(target, model, form="corner", options={"width": 40.0})

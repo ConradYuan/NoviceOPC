@@ -56,6 +56,7 @@ from .panels.history import HistoryPanel
 from .panels.inspect import InspectorPanel
 from .panels.layers import LayersPanel
 from .panels.params import ParamsPanel
+from .panels.sraf import SrafPanel
 from .panels.window import WindowPanel
 from .session import Prepared, Session
 
@@ -122,6 +123,10 @@ class MainWindow(QMainWindow):
     @property
     def layers(self) -> LayersPanel:
         return cast(LayersPanel, self.panels["layers"])
+
+    @property
+    def sraf(self) -> SrafPanel:
+        return cast(SrafPanel, self.panels["sraf"])
 
     @property
     def process_window(self) -> WindowPanel:
@@ -419,30 +424,32 @@ class MainWindow(QMainWindow):
         self.canvas.set_layers(self.polygons, self.visible)
         self.layers.set_layers(self.polygons, self.visible, self.simulated, self.assists)
 
-    def place_assists(self, width: float, distance: float, max_bars: int) -> None:
-        """Place rule-based assist bars beside the target, off the GUI thread.
+    def place_assists(self, form: str = "bar", params: dict[str, float | int] | None = None) -> None:
+        """Place rule-based assist features of `form` beside the target, off the GUI thread.
 
-        The placement is cheap; the printability check behind it images the mask twice, which is why it runs on the
-        worker like any other slow step."""
+        The form and its parameters come from the SRAF tab (`process.sraf.SRAF_FORMS`). The placement is cheap; the
+        printability check behind it images the mask several times, which is why it runs on the worker like any other
+        slow step."""
         target = self._target()
         if not target:
             self.statusBar().showMessage(tr("msg.sraf_no_target"), 5000)
             return
         if self.busy:
             return
+        options = dict(params or {})
         self._sraf_key = assist_key(target, occupied=list(self.polygons), existing=sorted(self.assists))
         key = self._sraf_key
         model = self._recipe().model_for(target + self._assists())
         self._set_busy(tr("status.placing_sraf"))
-        self._sraf_task = submit(lambda: place_assists(target, model, width=width, distance=distance,
-                                                       max_bars=max_bars, layer=key), self._on_assists_placed)
+        self._sraf_task = submit(lambda: place_assists(target, model, form=form, options=options, layer=key),
+                                 self._on_assists_placed)
 
     def _on_assists_placed(self, bars: object, error: Exception | None) -> None:
         self._sraf_task = None
         self._set_busy(None)
         key = self._sraf_key
         if error is not None:
-            QMessageBox.warning(self, tr("layer.sraf"), tr("msg.sraf_failed").format(error=error))
+            QMessageBox.warning(self, tr("tab.sraf"), tr("msg.sraf_failed").format(error=error))
             return
         placed = list(bars) if isinstance(bars, list) else []
         if not placed or key is None:

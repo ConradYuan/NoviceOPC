@@ -299,7 +299,7 @@ def test_export_view_is_a_no_op_when_the_dialog_is_cancelled(win, tmp_path, monk
 
 def test_process_window_tab_scans_and_draws(win):
     panel = win.process_window
-    assert win.tabs.count() == 7
+    assert win.tabs.count() == 8
     assert panel.recipe is not None and panel.target           # the window knows what is on screen
 
     panel.sp_span.setValue(25.0)
@@ -398,7 +398,7 @@ def test_a_new_panel_only_needs_a_registry_entry(app, monkeypatch):
     from PySide6.QtWidgets import QLabel
 
     from noviceopc.gui import mainwindow as mw
-    from noviceopc.gui.panels import PANELS, PanelSpec
+    from noviceopc.gui.panels import BOTTOM, PANELS, PanelSpec
 
     class Extra(QLabel):
         def retranslate(self) -> None:
@@ -408,7 +408,7 @@ def test_a_new_panel_only_needs_a_registry_entry(app, monkeypatch):
     w = mw.MainWindow("isolated_line", "zh")
     try:
         _settle(w)
-        assert w.tabs.count() == 8
+        assert w.tabs.count() == sum(1 for spec in PANELS if spec.area != BOTTOM) + 1
         assert isinstance(w.panels["extra"], Extra)
         assert w.panels["extra"].text() == "extra"
     finally:
@@ -621,7 +621,7 @@ def test_opening_a_layout_drops_earlier_assist_layers(win, tmp_path, monkeypatch
 
 def test_assist_bars_can_be_placed_from_the_window(win):
     """The bars are placed on their own layer, ticked as assist, and the corrections already made are untouched."""
-    canvas, panel = win.canvas, win.layers
+    canvas, panel = win.canvas, win.sraf
     win.select_worst()
     win.auto_step()
     win.auto_step()
@@ -648,7 +648,7 @@ def test_assist_bars_can_be_placed_from_the_window(win):
 
 
 def test_placing_assists_twice_replaces_them_instead_of_stacking_layers(win):
-    panel = win.layers
+    panel = win.sraf
     panel.btn_sraf.click()
     _settle(win)
     first = set(win.assists)
@@ -667,7 +667,7 @@ def test_a_placement_that_would_not_fit_is_rolled_back(win, monkeypatch):
     polygons_before = {k: list(v) for k, v in win.polygons.items()}
     visible_before, simulated_before, assists_before = set(win.visible), set(win.simulated), set(win.assists)
 
-    win.layers.btn_sraf.click()
+    win.sraf.btn_sraf.click()
     _settle(win)
 
     assert win.polygons.keys() == polygons_before.keys()        # no half-placed layer was left behind
@@ -996,3 +996,62 @@ def test_importing_a_bad_source_file_keeps_the_previous_source(win, tmp_path, mo
     assert warnings
     assert panel.cmb_source.currentData() == before_kind
     assert tuple(panel._pixels) == before_pixels
+
+
+# ------------------------------------------------------------------------------------------------ SRAF tab
+def test_sraf_lives_on_its_own_tab_and_switches_forms(win):
+    from noviceopc.process.sraf import SRAF_FORM_KEYS
+
+    panel = win.sraf
+    assert not hasattr(win.layers, "btn_sraf")                  # it moved out of the Layers tab
+    assert win.tabs.indexOf(panel) >= 0
+    assert [panel.cmb_form.itemData(i) for i in range(panel.cmb_form.count())] == list(SRAF_FORM_KEYS)
+
+    assert panel.form() == "bar"
+    assert panel.spin("bar", "width").isVisibleTo(panel)
+    assert not panel.spin("corner", "size").isVisibleTo(panel)
+    assert panel.params() == {"width": 40.0, "distance": 150.0, "max_bars": 2}
+
+    panel.set_form("corner")
+    assert panel.spin("corner", "size").isVisibleTo(panel)
+    assert not panel.spin("bar", "width").isVisibleTo(panel)
+    assert "角" in panel.lbl_form_hint.text()
+    assert panel.params() == {"size": 40.0, "gap": 20.0}
+    panel.spin("corner", "size").setValue(50.0)
+    panel.spin("corner", "gap").setValue(30.0)
+    assert panel.params() == {"size": 50.0, "gap": 30.0}
+
+    panel.set_form("line_end")
+    assert panel.spin("line_end", "overhang").isVisibleTo(panel)
+    assert panel.params() == {"width": 25.0, "distance": 25.0, "overhang": 10.0}
+
+
+def test_placing_corner_squares_from_the_sraf_tab(win):
+    panel = win.sraf
+    panel.set_form("corner")
+    panel.btn_sraf.click()
+    _settle(win)
+
+    assert win.assists == {(1, 1)}
+    polys = win.polygons[(1, 1)]
+    assert len(polys) == 4
+    assert all(abs((p.bbox[2] - p.bbox[0]) - (p.bbox[3] - p.bbox[1])) < 1e-6 for p in polys)
+    assert all(p.key == (1, 1) for p in polys)
+    assert all(p.bbox[0] > 45.0 or p.bbox[2] < -45.0 for p in polys)    # outside the 90 nm wide line
+    assert len(win.canvas.engine.assists) == 4
+    assert "已放置" in win.statusBar().currentMessage()
+    assert win.canvas.grab().width() > 0
+
+
+def test_placing_line_end_bars_from_the_sraf_tab(win):
+    panel = win.sraf
+    panel.set_form("line_end")
+    panel.btn_sraf.click()
+    _settle(win)
+
+    assert win.assists == {(1, 1)}
+    polys = win.polygons[(1, 1)]
+    assert len(polys) == 2                                      # top and bottom line ends of the isolated line
+    assert all(abs((p.bbox[2] - p.bbox[0]) - 110.0) < 1e-6 for p in polys)   # 90 nm edge + 2 x 10 nm overhang
+    assert all(abs((p.bbox[3] - p.bbox[1]) - 25.0) < 1e-6 for p in polys)
+    assert "已放置" in win.statusBar().currentMessage()

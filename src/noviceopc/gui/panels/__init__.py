@@ -22,6 +22,7 @@ from .history import HistoryPanel
 from .inspect import InspectorPanel
 from .layers import LayersPanel
 from .params import ParamsPanel
+from .sraf import SrafPanel
 from .window import WindowPanel
 
 SIDE = "right"        # a tab of the dock beside the canvas
@@ -65,6 +66,9 @@ def _wire_layers(window: Any, panel: LayersPanel) -> None:
     panel.visibilityChanged.connect(window.on_visibility)
     panel.simulationChanged.connect(window.on_simulation)
     panel.resultLayersChanged.connect(window.canvas.set_result_layers)
+
+
+def _wire_sraf(window: Any, panel: SrafPanel) -> None:
     panel.placeAssistsRequested.connect(window.place_assists)
 
 
@@ -89,6 +93,7 @@ PANELS: tuple[PanelSpec, ...] = (
     PanelSpec("params", "tab.params", ParamsPanel, wire=_wire_params),
     PanelSpec("cases", "tab.cases", CasesPanel, wire=_wire_cases),
     PanelSpec("layers", "tab.layers", LayersPanel, wire=_wire_layers),
+    PanelSpec("sraf", "tab.sraf", SrafPanel, wire=_wire_sraf),
     PanelSpec("window", "tab.window", WindowPanel, wire=_wire_window),
     PanelSpec("history", "tab.history", HistoryPanel, wire=_wire_history),
     PanelSpec("glossary", "tab.glossary", GlossaryPanel),
