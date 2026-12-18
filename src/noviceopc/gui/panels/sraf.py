@@ -49,6 +49,7 @@ class SrafPanel(QWidget):
     """Rule table + Add / Place buttons."""
 
     placeAssistsRequested = Signal(object)      # list[SrafRule]
+    clearAssistsRequested = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -74,8 +75,11 @@ class SrafPanel(QWidget):
         self.btn_add.clicked.connect(lambda: self.add_rule())
         self.btn_sraf = QPushButton(self)
         self.btn_sraf.clicked.connect(lambda: self.placeAssistsRequested.emit(self.rules()))
+        self.btn_clear = QPushButton(self)
+        self.btn_clear.clicked.connect(self.clearAssistsRequested.emit)
         buttons.addWidget(self.btn_add)
         buttons.addWidget(self.btn_sraf)
+        buttons.addWidget(self.btn_clear)
         layout.addLayout(buttons)
 
         self._rows: list[_RuleRow] = []
@@ -175,3 +179,4 @@ class SrafPanel(QWidget):
             row.button.setToolTip(tr("sraf.remove"))
         self.btn_add.setText(tr("sraf.add"))
         self.btn_sraf.setText(tr("sraf.place"))
+        self.btn_clear.setText(tr("sraf.clear"))

@@ -455,8 +455,23 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, tr("tab.sraf"), tr("msg.sraf_failed").format(error=error))
             return
         placed = list(bars) if isinstance(bars, list) else []
-        if not placed or key is None:
-            self.statusBar().showMessage(tr("msg.sraf_none"), 6000)
+        if key is None:
+            return
+        if not placed:
+            # Placing re-places the assist layer: rules that match no edge must leave no assist behind either.
+            if key not in self.assists and key not in self.polygons:
+                self.statusBar().showMessage(tr("msg.sraf_none"), 6000)
+                return
+            before = (self.polygons.get(key), key in self.visible, key in self.simulated, key in self.assists)
+            self.polygons.pop(key, None)
+            self.visible.discard(key)
+            self.simulated.discard(key)
+            self.assists.discard(key)
+            if not self._apply_assists():
+                self._restore_layer(key, before)
+                self.statusBar().showMessage(tr("msg.sraf_reverted"), 8000)
+                return
+            self.statusBar().showMessage(tr("msg.sraf_cleared"), 6000)
             return
         # Everything about this key as it is now, so a refusal from the grid budget can put the layout back exactly:
         # the engine is not touched when `_apply_assists` fails, and neither may be the polygons or the layer sets.
@@ -470,6 +485,31 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(tr("msg.sraf_reverted"), 8000)
             return
         self.statusBar().showMessage(tr("msg.sraf_placed").format(n=len(placed), layer=f"{key[0]}:{key[1]}"), 6000)
+
+    def clear_assists(self) -> None:
+        """Remove every assist layer from the layout and re-image the target alone.
+
+        Only the mask around the target changes: the target's fragments and the shifts already made stay where they
+        are, exactly like a placement that replaces the assist layer."""
+        if self.busy or self._eng() is None:
+            return
+        keys = sorted(self.assists)
+        if not keys:
+            self.statusBar().showMessage(tr("msg.sraf_already_clear"), 5000)
+            return
+        before = (dict(self.polygons), set(self.visible), set(self.simulated), set(self.assists), self._sraf_key)
+        for key in keys:
+            self.polygons.pop(key, None)
+            self.visible.discard(key)
+            self.simulated.discard(key)
+        self.assists = set()
+        self._sraf_key = None
+        if not self._apply_assists():
+            (self.polygons, self.visible, self.simulated, self.assists, self._sraf_key) = before
+            self._sync_layers()
+            self.statusBar().showMessage(tr("msg.sraf_reverted"), 8000)
+            return
+        self.statusBar().showMessage(tr("msg.sraf_cleared"), 6000)
 
     def _restore_layer(self, key: Layer, before: tuple[list[Polygon] | None, bool, bool, bool]) -> None:
         """Put one layer back the way it was: its polygons, and whether it was drawn / a target / an assist."""

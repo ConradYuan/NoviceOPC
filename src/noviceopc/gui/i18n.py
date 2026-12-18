@@ -131,9 +131,11 @@ ZH: dict[str, str] = {
                  "SRAF width = 辅助宽 / 边长 / 直径；"
                  "length = 辅助长度（0 = 沿用边长）；extension = 外伸（bar / line_end 两端各加，corner 两侧各加，"
                  "可为负）。结果落在目标层 datatype + 1 并勾成辅助层；候选会避让目标与已放辅助图形，再做可印性检查"
-                 "（命中印出每轮收窄 4 nm，低于 24 nm 丢弃）。",
+                 "（命中印出每轮收窄 4 nm，低于 24 nm 丢弃）。重新放置会整体替换上一次的辅助层（没有边符合规则时"
+                 "即清空）；「清除辅助图形」一键移除全部辅助层。",
     "sraf.add": "添加规则",
     "sraf.place": "放置辅助图形",
+    "sraf.clear": "清除辅助图形",
     "sraf.remove": "删除这条规则",
     "sraf.col.type": "type",
     "sraf.col.space": "space",
@@ -150,6 +152,8 @@ ZH: dict[str, str] = {
     "sraf.tip.extension": "外伸（nm）：bar / line_end 两端各加；corner 两侧各加（可为负）；dot 忽略。",
     "status.placing_sraf": "正在放置辅助图形…",
     "msg.sraf_placed": "已放置 {n} 个辅助图形到 {layer}",
+    "msg.sraf_cleared": "已清除辅助图形；布局只剩目标图形。",
+    "msg.sraf_already_clear": "当前没有辅助图形可清除。",
     "msg.sraf_reverted": "没有放上：仿真网格会超出上限，布局已还原。",
     "msg.sraf_none": "没有找到可放辅助图形的位置；布局没有改动。",
     "msg.sraf_no_rules": "先添加至少一条 SRAF 规则。",
@@ -381,9 +385,12 @@ EN: dict[str, str] = {
                  "diameter; length = assist length (0 = follow the edge); extension = outward extension (both ends "
                  "for bar / line_end, both sides for corner, may be negative). Results land on the target layer's "
                  "datatype + 1 and are ticked as Assist; candidates keep clear of the target and of earlier assists, "
-                 "then pass a printability check (printing shapes narrow by 4 nm per pass and drop below 24 nm).",
+                 "then pass a printability check (printing shapes narrow by 4 nm per pass and drop below 24 nm). "
+                 "Placing again replaces the previous assist layer as a whole (no qualifying edge leaves none); "
+                 "Clear assist features removes every assist layer in one click.",
     "sraf.add": "Add rule",
     "sraf.place": "Place assist features",
+    "sraf.clear": "Clear assist features",
     "sraf.remove": "Delete this rule",
     "sraf.col.type": "type",
     "sraf.col.space": "space",
@@ -406,6 +413,8 @@ EN: dict[str, str] = {
                           "(may be negative); ignored by dot.",
     "status.placing_sraf": "Placing assist features…",
     "msg.sraf_placed": "Placed {n} assist feature(s) on {layer}",
+    "msg.sraf_cleared": "Cleared assist features; only the target is left.",
+    "msg.sraf_already_clear": "There are no assist features to clear.",
     "msg.sraf_reverted": "Not placed: the simulation grid would exceed its limit, so the layout was left as it was.",
     "msg.sraf_none": "No corner or edge had room for an assist feature; the layout is unchanged.",
     "msg.sraf_no_rules": "Add at least one SRAF rule first.",

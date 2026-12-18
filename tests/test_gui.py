@@ -1083,3 +1083,51 @@ def test_typed_sraf_values_are_committed_before_placement(win):
     assert "已放置" in win.statusBar().currentMessage()
     win.params.cancel_reanchor()
     win.canvas._timer.stop()
+
+
+def test_placing_with_a_width_that_matches_no_edge_clears_previous_assists(win):
+    panel = win.sraf
+    assert panel.btn_clear.isVisibleTo(panel)
+    assert panel.btn_clear.text()
+
+    panel.btn_sraf.click()                                    # default rule (width = any) places on every edge
+    _settle(win)
+    assert win.assists == {(1, 1)} and win.polygons[(1, 1)]
+
+    panel._rows[0].spins["width"].setValue(20.0)             # no 90 nm edge has CD <= 20
+    panel.btn_sraf.click()
+    _settle(win)
+    assert win.assists == set()
+    assert (1, 1) not in win.polygons
+    assert win.canvas.engine is not None and win.canvas.engine.assists == []
+    assert (1, 0) in win.polygons                            # the target is untouched
+    assert "已清除" in win.statusBar().currentMessage()
+    win.params.cancel_reanchor()
+    win.canvas._timer.stop()
+
+
+def test_clear_button_removes_assists_and_keeps_target_shifts(win):
+    panel = win.sraf
+    panel.btn_sraf.click()
+    _settle(win)
+    assert win.assists == {(1, 1)}
+    eng = win.canvas.engine
+    eng.set_delta(0, 4.0)
+    deltas = eng.deltas.copy()
+    target = list(win.polygons[(1, 0)])
+    frags = len(eng.fl.frags)
+
+    panel.btn_clear.click()
+    _settle(win)
+    assert win.assists == set() and (1, 1) not in win.polygons
+    assert win.canvas.engine is eng
+    assert np.array_equal(eng.deltas, deltas)                # fragment shifts survive
+    assert eng.assists == [] and len(eng.target) == len(target) and len(eng.fl.frags) == frags
+    assert win.polygons[(1, 0)] == target
+    assert "已清除" in win.statusBar().currentMessage()
+
+    panel.btn_clear.click()                                  # nothing left to clear: says so, changes nothing
+    assert "没有" in win.statusBar().currentMessage()
+    assert win.assists == set()
+    win.params.cancel_reanchor()
+    win.canvas._timer.stop()

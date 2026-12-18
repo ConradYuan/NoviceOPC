@@ -70,6 +70,7 @@ def _wire_layers(window: Any, panel: LayersPanel) -> None:
 
 def _wire_sraf(window: Any, panel: SrafPanel) -> None:
     panel.placeAssistsRequested.connect(window.place_assists)
+    panel.clearAssistsRequested.connect(window.clear_assists)
 
 
 def _wire_window(window: Any, panel: WindowPanel) -> None:
