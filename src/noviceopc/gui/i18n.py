@@ -125,32 +125,33 @@ ZH: dict[str, str] = {
     "layer.contour": "印制轮廓",
     "layer.results_hint": "目标 → 加碎片位移、再叠上辅助图形，得到掩模 → 掩模印出轮廓。开关只影响显示，不改结果；"
                           "关掉掩模后碎片也选不中。",
-    "sraf.hint": "辅助图形（SRAF）只进掩模改变空中像，不碎片化、不量 EPE。选一种形式、调好参数后点「放置辅助图形」："
-                 "结果落在「目标层的 datatype + 1」（已有辅助层就放回去）并自动勾成辅助层。所有形式都会避让目标与"
-                 "彼此，再经过可印性检查——会印出来的图形逐轮收窄，低于 24 nm 则丢弃。",
-    "sraf.form": "辅助形式",
-    "sraf.form.bar": "长条（沿边平行）",
-    "sraf.form.corner": "方形角部（corner）",
-    "sraf.form.dot": "圆点角部",
-    "sraf.form.line_end": "线端横条",
-    "sraf.param.width": "宽度",
-    "sraf.param.distance": "距边 / 距端",
-    "sraf.param.max_bars": "每边根数",
-    "sraf.param.size": "边长 / 直径",
-    "sraf.param.gap": "距角",
-    "sraf.param.overhang": "两端外伸",
+    "sraf.hint": "辅助图形（SRAF）只进掩模、不碎片化、不量 EPE。表格里的每条规则同时生效（按顺序放置）："
+                 "type = bar 长条 / corner 方形角部 / dot 圆点 / line_end 线端横条；space = 距主图形间距（nm）；"
+                 "width = 目标图形宽度上限（0 = 不限，nm）；SRAF width = 辅助宽 / 边长 / 直径；"
+                 "length = 辅助长度（0 = 沿用边长）；extension = 外伸（bar / line_end 两端各加，corner 两侧各加，"
+                 "可为负）。结果落在目标层 datatype + 1 并勾成辅助层；候选会避让目标与已放辅助图形，再做可印性检查"
+                 "（命中印出每轮收窄 4 nm，低于 24 nm 丢弃）。",
+    "sraf.add": "添加规则",
     "sraf.place": "放置辅助图形",
-    "sraf.hint.bar": "在自由空间足够的边旁平行放 1–6 根长条：首根距边 distance、宽 width，条比边两端各缩 30 nm；"
-                     "靠近其它图形或辅助条时自动放弃后面的条。",
-    "sraf.hint.corner": "在每个外凸角的对角外侧放一个方形辅助块：边长 size、距角 gap；曼哈顿拐角的方形与两条边对齐，"
-                        "斜角沿角平分线放。",
-    "sraf.hint.dot": "在每个外凸角的对角外侧放一个圆点（16 边近似）：直径 size、距角 gap。",
-    "sraf.hint.line_end": "在每条线端短边（两端都是凸角的边）外侧放一根平行于线端的横条：宽 width、距端 distance、"
-                          "两端各外伸 overhang。",
+    "sraf.remove": "删除这条规则",
+    "sraf.col.type": "type",
+    "sraf.col.space": "space",
+    "sraf.col.width": "width",
+    "sraf.col.sraf_width": "SRAF width",
+    "sraf.col.length": "length",
+    "sraf.col.extension": "extension",
+    "sraf.col.remove": "",
+    "sraf.tip.type": "SRAF 类型：bar 长条沿边；corner 方形角部；dot 圆点角部；line_end 线端横条。",
+    "sraf.tip.space": "SRAF 到主图形的间距（nm），同时检查不会离其它目标图形更近。",
+    "sraf.tip.width": "规则适用的目标图形宽度上限（nm，包围盒短边）；0 = 不限。",
+    "sraf.tip.sraf_width": "SRAF 宽度：长条 / 横条厚度、角部块边长或圆点直径（nm）；可印性检查收缩这个值。",
+    "sraf.tip.length": "SRAF 长度（nm）；0 = 沿用目标边长。角部块用 0 时取与宽相同的方形，>0 时取矩形另一边长。",
+    "sraf.tip.extension": "外伸（nm）：bar / line_end 两端各加；corner 两侧各加（可为负）；dot 忽略。",
     "status.placing_sraf": "正在放置辅助图形…",
     "msg.sraf_placed": "已放置 {n} 个辅助图形到 {layer}",
     "msg.sraf_reverted": "没有放上：仿真网格会超出上限，布局已还原。",
     "msg.sraf_none": "没有找到可放辅助图形的位置；布局没有改动。",
+    "msg.sraf_no_rules": "先添加至少一条 SRAF 规则。",
     "msg.sraf_no_target": "先有一层目标图形，才知道往哪里放辅助图形。",
     "msg.sraf_failed": "放置辅助图形失败：{error}",
     "msg.no_layer": "至少要保留一层参与模拟。",
@@ -372,37 +373,39 @@ EN: dict[str, str] = {
     "layer.results_hint": "Target, plus the fragment shifts and the assist bars, gives the mask; the mask prints the "
                           "contour. The switches only change the view, never the result; with the mask off the "
                           "fragments cannot be picked.",
-    "sraf.hint": "Assist features (SRAFs) go into the mask and change the aerial image; they are never fragmented and "
-                 "have no EPE. Pick a form, set its parameters and click Place: the assists land on the target layer's "
-                 "datatype + 1 (or the existing assist layer) and that layer is ticked as Assist. Every form keeps "
-                 "clear of the target and of each other, then passes a printability check: printing shapes are "
-                 "narrowed pass by pass and dropped below 24 nm.",
-    "sraf.form": "Assist form",
-    "sraf.form.bar": "Long bars (parallel to edges)",
-    "sraf.form.corner": "Square corner",
-    "sraf.form.dot": "Round dot",
-    "sraf.form.line_end": "Line-end bar",
-    "sraf.param.width": "Width",
-    "sraf.param.distance": "Edge / end gap",
-    "sraf.param.max_bars": "Bars per edge",
-    "sraf.param.size": "Side / diameter",
-    "sraf.param.gap": "Corner gap",
-    "sraf.param.overhang": "End overhang",
+    "sraf.hint": "Assist features (SRAFs) go into the mask only -- never fragmented, no EPE. Every rule row is active "
+                 "at once, applied in table order: type = bar / corner / dot / line_end; space = distance from the "
+                 "target (nm); width = target-width ceiling (0 = any, nm); SRAF width = assist thickness / side / "
+                 "diameter; length = assist length (0 = follow the edge); extension = outward extension (both ends "
+                 "for bar / line_end, both sides for corner, may be negative). Results land on the target layer's "
+                 "datatype + 1 and are ticked as Assist; candidates keep clear of the target and of earlier assists, "
+                 "then pass a printability check (printing shapes narrow by 4 nm per pass and drop below 24 nm).",
+    "sraf.add": "Add rule",
     "sraf.place": "Place assist features",
-    "sraf.hint.bar": "Places 1-6 parallel bars next to every edge with enough free space: the first bar sits distance "
-                     "from the edge, is width wide and 30 nm shorter at each end; a bar that comes too close to "
-                     "another feature or bar stops the remaining bars of that edge.",
-    "sraf.hint.corner": "Places one square block diagonally outside every convex corner: side size, closest point gap "
-                        "from the corner. Manhattan corners align with the two edges; oblique corners use the "
-                        "bisector.",
-    "sraf.hint.dot": "Places one round dot (16-gon) diagonally outside every convex corner: diameter size, closest "
-                     "point gap from the corner.",
-    "sraf.hint.line_end": "Places a bar parallel to every line-end edge (a short edge between two convex corners), "
-                          "width wide, distance beyond the edge and overhanging overhang at both ends.",
+    "sraf.remove": "Delete this rule",
+    "sraf.col.type": "type",
+    "sraf.col.space": "space",
+    "sraf.col.width": "width",
+    "sraf.col.sraf_width": "SRAF width",
+    "sraf.col.length": "length",
+    "sraf.col.extension": "extension",
+    "sraf.col.remove": "",
+    "sraf.tip.type": "SRAF type: bar along an edge; corner square block at a convex corner; dot round post at a "
+                     "convex corner; line_end bar across a line-end edge.",
+    "sraf.tip.space": "Distance from the target feature to the SRAF (nm); also keeps the candidate from getting closer "
+                      "to any other target feature.",
+    "sraf.tip.width": "Largest target feature width (shorter bounding-box side, nm) the rule applies to; 0 = any.",
+    "sraf.tip.sraf_width": "SRAF width: bar thickness, corner block side or dot diameter (nm); the printability pass "
+                           "shrinks this value.",
+    "sraf.tip.length": "SRAF length (nm); 0 = follow the target edge. For a corner block 0 gives a square of side "
+                       "SRAF width, a positive value stretches the second side.",
+    "sraf.tip.extension": "Outward extension (nm): added to both ends of bar / line_end, to both sides of corner "
+                          "(may be negative); ignored by dot.",
     "status.placing_sraf": "Placing assist features…",
     "msg.sraf_placed": "Placed {n} assist feature(s) on {layer}",
     "msg.sraf_reverted": "Not placed: the simulation grid would exceed its limit, so the layout was left as it was.",
     "msg.sraf_none": "No corner or edge had room for an assist feature; the layout is unchanged.",
+    "msg.sraf_no_rules": "Add at least one SRAF rule first.",
     "msg.sraf_no_target": "A target layer has to exist first: that is what the assists go beside.",
     "msg.sraf_failed": "Placing assist features failed: {error}",
     "msg.no_layer": "At least one layer has to stay in the simulation.",

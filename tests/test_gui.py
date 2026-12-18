@@ -999,59 +999,68 @@ def test_importing_a_bad_source_file_keeps_the_previous_source(win, tmp_path, mo
 
 
 # ------------------------------------------------------------------------------------------------ SRAF tab
-def test_sraf_lives_on_its_own_tab_and_switches_forms(win):
-    from noviceopc.process.sraf import SRAF_FORM_KEYS
+def test_sraf_lives_on_its_own_tab_and_is_a_multi_rule_table(win):
+    from noviceopc.process.sraf import SrafRule
 
     panel = win.sraf
     assert not hasattr(win.layers, "btn_sraf")                  # it moved out of the Layers tab
     assert win.tabs.indexOf(panel) >= 0
-    assert [panel.cmb_form.itemData(i) for i in range(panel.cmb_form.count())] == list(SRAF_FORM_KEYS)
+    assert panel.table.columnCount() == 7
+    assert len(panel.rules()) == 1
+    first = panel.rules()[0]
+    assert first.type == "bar" and first.space == 150.0 and first.sraf_width == 40.0
 
-    assert panel.form() == "bar"
-    assert panel.spin("bar", "width").isVisibleTo(panel)
-    assert not panel.spin("corner", "size").isVisibleTo(panel)
-    assert panel.params() == {"width": 40.0, "distance": 150.0, "max_bars": 2}
+    panel.btn_add.click()
+    panel.btn_add.click()                                      # three rules can be edited side by side
+    assert len(panel.rules()) == 3
+    panel._rows[1].combo.setCurrentIndex(panel._rows[1].combo.findData("corner"))
+    panel._rows[2].combo.setCurrentIndex(panel._rows[2].combo.findData("line_end"))
+    assert [r.type for r in panel.rules()] == ["bar", "corner", "line_end"]
+    assert panel.rules()[1].space == 20.0                      # type defaults apply to untouched cells
+    assert panel.rules()[2].sraf_width == 25.0 and panel.rules()[2].extension == 10.0
 
-    panel.set_form("corner")
-    assert panel.spin("corner", "size").isVisibleTo(panel)
-    assert not panel.spin("bar", "width").isVisibleTo(panel)
-    assert "角" in panel.lbl_form_hint.text()
-    assert panel.params() == {"size": 40.0, "gap": 20.0}
-    panel.spin("corner", "size").setValue(50.0)
-    panel.spin("corner", "gap").setValue(30.0)
-    assert panel.params() == {"size": 50.0, "gap": 30.0}
+    panel._rows[1].spins["space"].setValue(30.0)
+    panel._rows[2].spins["extension"].setValue(15.0)
+    assert panel.rules()[1] == SrafRule("corner", space=30.0, width=0.0, sraf_width=40.0, length=0.0,
+                                        extension=0.0)
+    assert panel.rules()[2].extension == 15.0
 
-    panel.set_form("line_end")
-    assert panel.spin("line_end", "overhang").isVisibleTo(panel)
-    assert panel.params() == {"width": 25.0, "distance": 25.0, "overhang": 10.0}
+    panel._rows[1].button.click()                              # delete the middle rule
+    assert [r.type for r in panel.rules()] == ["bar", "line_end"]
 
 
-def test_placing_corner_squares_from_the_sraf_tab(win):
+def test_placing_multiple_rules_together_from_the_sraf_tab(win):
+    from noviceopc.process.sraf import SrafRule
+
     panel = win.sraf
-    panel.set_form("corner")
+    panel.set_rules([
+        SrafRule("bar", space=150.0, width=90.0, sraf_width=40.0, length=0.0, extension=-30.0),
+        SrafRule("corner", space=20.0, width=90.0, sraf_width=40.0, length=0.0, extension=0.0),
+        SrafRule("line_end", space=40.0, width=90.0, sraf_width=20.0, length=0.0, extension=10.0),
+    ])
     panel.btn_sraf.click()
     _settle(win)
 
     assert win.assists == {(1, 1)}
     polys = win.polygons[(1, 1)]
-    assert len(polys) == 4
-    assert all(abs((p.bbox[2] - p.bbox[0]) - (p.bbox[3] - p.bbox[1])) < 1e-6 for p in polys)
-    assert all(p.key == (1, 1) for p in polys)
-    assert all(p.bbox[0] > 45.0 or p.bbox[2] < -45.0 for p in polys)    # outside the 90 nm wide line
-    assert len(win.canvas.engine.assists) == 4
+    long_bars = [p for p in polys if abs((p.bbox[3] - p.bbox[1]) - 940.0) < 1e-6]
+    squares = [p for p in polys if abs((p.bbox[2] - p.bbox[0]) - 40.0) < 1e-6
+               and abs((p.bbox[3] - p.bbox[1]) - 40.0) < 1e-6]
+    ends = [p for p in polys if abs((p.bbox[2] - p.bbox[0]) - 110.0) < 1e-6
+            and abs((p.bbox[3] - p.bbox[1]) - 20.0) < 1e-6]
+    assert len(long_bars) == 2 and len(squares) == 4 and len(ends) == 2
+    assert len(polys) == 8 and all(p.key == (1, 1) for p in polys)
+    assert len(win.canvas.engine.assists) == 8
     assert "已放置" in win.statusBar().currentMessage()
     assert win.canvas.grab().width() > 0
 
 
-def test_placing_line_end_bars_from_the_sraf_tab(win):
+def test_placing_without_a_rule_keeps_the_layout(win):
     panel = win.sraf
-    panel.set_form("line_end")
+    panel.set_rules([])
+    assert panel.rules() == []
     panel.btn_sraf.click()
     _settle(win)
-
-    assert win.assists == {(1, 1)}
-    polys = win.polygons[(1, 1)]
-    assert len(polys) == 2                                      # top and bottom line ends of the isolated line
-    assert all(abs((p.bbox[2] - p.bbox[0]) - 110.0) < 1e-6 for p in polys)   # 90 nm edge + 2 x 10 nm overhang
-    assert all(abs((p.bbox[3] - p.bbox[1]) - 25.0) < 1e-6 for p in polys)
-    assert "已放置" in win.statusBar().currentMessage()
+    assert win.assists == set()
+    assert set(win.polygons) == {(1, 0)}
+    assert "至少一条" in win.statusBar().currentMessage()

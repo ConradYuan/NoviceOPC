@@ -123,32 +123,63 @@ def test_assist_key_reuses_an_assist_layer_already_beside_the_target():
 
 
 
-def test_place_assists_supports_corner_dot_and_line_end_forms():
+def test_place_rules_adds_several_rules_at_once():
+    from noviceopc.process.sraf import SrafRule
+
     case = process.case_by_key("isolated_line")
     target, model, key = case.target(), case.recipe.process_model(), (1, 7)
+    rules = [
+        SrafRule("bar", space=150.0, width=90.0, sraf_width=40.0, length=0.0, extension=-30.0),
+        SrafRule("bar", space=270.0, width=90.0, sraf_width=40.0, length=0.0, extension=-30.0),
+        SrafRule("corner", space=20.0, width=90.0, sraf_width=40.0, length=0.0, extension=0.0),
+        SrafRule("line_end", space=40.0, width=90.0, sraf_width=20.0, length=0.0, extension=10.0),
+    ]
+    polys = process.place_rules(target, model, rules, layer=key)
+    assert all(p.key == key for p in polys)
 
-    corners = process.place_assists(target, model, form="corner", options={"size": 40.0, "gap": 20.0}, layer=key)
-    assert len(corners) == 4
-    assert all(p.key == key for p in corners)
-    assert all(abs((p.bbox[2] - p.bbox[0]) - (p.bbox[3] - p.bbox[1])) < 1e-6 for p in corners)  # squares
-    assert all(p.bbox[0] > 45.0 or p.bbox[2] < -45.0 for p in corners)      # diagonal outside the 90 nm line
+    long_bars = [p for p in polys if abs((p.bbox[3] - p.bbox[1]) - 940.0) < 1e-6]
+    assert len(long_bars) == 4                                 # two spaces x two long sides
+    right = sorted((p.bbox[0] + p.bbox[2]) / 2.0 for p in long_bars if (p.bbox[0] + p.bbox[2]) / 2.0 > 0)
+    assert right == pytest.approx([215.0, 335.0])              # 45 + space + sraf_width / 2
 
-    dots = process.place_assists(target, model, form="dot", options={"size": 36.0, "gap": 20.0}, layer=key)
-    assert len(dots) == 4 and all(p.key == key for p in dots)
-    assert all(900.0 < p.area < 1100.0 for p in dots)                       # 16-gon of diameter 36, not a square
+    squares = [p for p in polys if abs((p.bbox[2] - p.bbox[0]) - 40.0) < 1e-6
+               and abs((p.bbox[3] - p.bbox[1]) - 40.0) < 1e-6]
+    assert len(squares) == 4
+    assert all(p.bbox[0] > 45.0 or p.bbox[2] < -45.0 for p in squares)
 
-    ends = process.place_assists(target, model, form="line_end",
-                                 options={"width": 25.0, "distance": 25.0, "overhang": 10.0}, layer=key)
-    assert len(ends) == 2                                                   # top and bottom line ends
-    assert all(p.key == key for p in ends)
-    assert all(abs((p.bbox[2] - p.bbox[0]) - 110.0) < 1e-6 for p in ends)  # 90 nm edge + 2 x 10 nm overhang
-    assert all(abs((p.bbox[3] - p.bbox[1]) - 25.0) < 1e-6 for p in ends)
+    ends = [p for p in polys if abs((p.bbox[2] - p.bbox[0]) - 110.0) < 1e-6
+            and abs((p.bbox[3] - p.bbox[1]) - 20.0) < 1e-6]
+    assert len(ends) == 2                                      # top and bottom line ends
+    assert len(polys) == 10
 
 
-def test_place_assists_rejects_an_unknown_form_or_parameter():
+def test_place_rules_honours_width_length_and_extension():
+    from noviceopc.process.sraf import SrafRule
+
+    case = process.case_by_key("isolated_line")
+    target, model, key = case.target(), case.recipe.process_model(), (1, 7)
+    too_small = process.place_rules(
+        target, model, [SrafRule("corner", space=20.0, width=60.0, sraf_width=40.0)], layer=key)
+    assert too_small == []                                     # 90 nm wide target does not match width <= 60
+
+    grown = process.place_rules(
+        target, model, [SrafRule("corner", space=20.0, width=90.0, sraf_width=40.0, extension=5.0)], layer=key)
+    assert len(grown) == 4
+    assert all(abs((p.bbox[2] - p.bbox[0]) - 45.0) < 1e-6 and abs((p.bbox[3] - p.bbox[1]) - 45.0) < 1e-6
+               for p in grown)
+
+    dots = process.place_rules(
+        target, model, [SrafRule("dot", space=20.0, width=90.0, sraf_width=36.0)], layer=key)
+    assert len(dots) == 4 and all(900.0 < p.area < 1100.0 for p in dots)
+
+
+def test_place_rules_rejects_bad_rules_without_placing():
+    from noviceopc.process.sraf import SrafRule
+
     case = process.case_by_key("isolated_line")
     target, model = case.target(), case.recipe.process_model()
+    assert process.place_rules(target, model, []) == []
     with pytest.raises(ValueError):
-        process.place_assists(target, model, form="star")
+        process.place_rules(target, model, [SrafRule(type="star")])
     with pytest.raises(ValueError):
-        process.place_assists(target, model, form="corner", options={"width": 40.0})
+        process.place_rules(target, model, [SrafRule(space=0.0)])

@@ -1,146 +1,170 @@
-"""The SRAF tab: pick an assist-feature form, set its parameters and place assists beside the target.
+"""The SRAF tab: a table of assist-feature rules, all active at once.
 
-Forms and their numeric parameters come from :data:`noviceopc.process.sraf.SRAF_FORMS`; adding a form in the process
-layer makes a selector entry and a row set appear here without touching the window. The panel only emits
-`placeAssistsRequested(form, params)` -- the window runs the placement on its worker thread and owns the layer
-bookkeeping (assist layer choice, rollback when the field would be too large, status messages)."""
+Each row is a :class:`noviceopc.process.sraf.SrafRule` with `type`, `space`, `width`, `sraf_width`, `length` and
+`extension`. Rows can be added and removed; pressing Place emits `placeAssistsRequested(rules)` and the window runs the
+multi-rule engine on its worker thread. The panel owns only the widgets -- layer choice, rollback and status messages
+stay with the window."""
 from __future__ import annotations
+
+from dataclasses import dataclass
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QAbstractSpinBox,
     QComboBox,
     QDoubleSpinBox,
-    QFormLayout,
-    QFrame,
+    QHeaderView,
     QLabel,
     QPushButton,
-    QScrollArea,
-    QSpinBox,
+    QTableWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from ...process.sraf import SRAF_FORM_KEYS, SRAF_FORMS, SrafParam
+from ...process.sraf import SRAF_TYPES, SrafRule, rule_defaults
 from ..i18n import tr
 
-Spin = QDoubleSpinBox | QSpinBox
+COLUMNS = ("type", "space", "width", "sraf_width", "length", "extension", "remove")
+FIELDS = ("space", "width", "sraf_width", "length", "extension")
+SPIN_SPECS: dict[str, tuple[float, float, float]] = {
+    "space": (1.0, 1000.0, 5.0),
+    "width": (0.0, 5000.0, 5.0),
+    "sraf_width": (1.0, 1000.0, 2.0),
+    "length": (0.0, 10000.0, 10.0),
+    "extension": (-500.0, 500.0, 5.0),
+}
+COLUMN_WIDTHS = (92, 54, 54, 74, 54, 60, 26)
+
+
+@dataclass
+class _RuleRow:
+    combo: QComboBox
+    spins: dict[str, QDoubleSpinBox]
+    button: QPushButton
+    kind: str
 
 
 class SrafPanel(QWidget):
-    """Assist-form selector + its parameter form + the place button."""
+    """Rule table + Add / Place buttons."""
 
-    placeAssistsRequested = Signal(str, object)      # form key, {parameter: value}
+    placeAssistsRequested = Signal(object)      # list[SrafRule]
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        host = QWidget(scroll)
-        layout = QVBoxLayout(host)
-        layout.setContentsMargins(8, 8, 8, 8)
-        scroll.setWidget(host)
-        outer.addWidget(scroll)
-
-        self.lbl_hint = QLabel(host)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 6, 4, 6)
+        self.lbl_hint = QLabel(self)
         self.lbl_hint.setWordWrap(True)
         layout.addWidget(self.lbl_hint)
 
-        form_row = QFormLayout()
-        self.lbl_form = QLabel(host)
-        self.cmb_form = QComboBox(host)
-        for key in SRAF_FORM_KEYS:
-            self.cmb_form.addItem(key, key)
-        form_row.addRow(self.lbl_form, self.cmb_form)
-        layout.addLayout(form_row)
+        self.table = QTableWidget(0, len(COLUMNS), self)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        for column, width in enumerate(COLUMN_WIDTHS):
+            self.table.setColumnWidth(column, width)
+        layout.addWidget(self.table, 1)
 
-        field_host = QWidget(host)
-        fields = QFormLayout(field_host)
-        fields.setContentsMargins(0, 0, 0, 0)
-        self._labels: dict[tuple[str, str], QLabel] = {}
-        self._spins: dict[tuple[str, str], Spin] = {}
-        self._rows: dict[str, list[tuple[QLabel, Spin]]] = {key: [] for key in SRAF_FORM_KEYS}
-        for form in SRAF_FORM_KEYS:
-            for spec in SRAF_FORMS[form]:
-                label = QLabel(field_host)
-                spin = _make_spin(field_host, spec)
-                fields.addRow(label, spin)
-                self._labels[(form, spec.key)] = label
-                self._spins[(form, spec.key)] = spin
-                self._rows[form].append((label, spin))
-        layout.addWidget(field_host)
+        buttons = QVBoxLayout()
+        self.btn_add = QPushButton(self)
+        self.btn_add.clicked.connect(lambda: self.add_rule())
+        self.btn_sraf = QPushButton(self)
+        self.btn_sraf.clicked.connect(lambda: self.placeAssistsRequested.emit(self.rules()))
+        buttons.addWidget(self.btn_add)
+        buttons.addWidget(self.btn_sraf)
+        layout.addLayout(buttons)
 
-        self.lbl_form_hint = QLabel(host)
-        self.lbl_form_hint.setWordWrap(True)
-        layout.addWidget(self.lbl_form_hint)
-
-        self.btn_sraf = QPushButton(host)
-        self.btn_sraf.clicked.connect(lambda: self.placeAssistsRequested.emit(self.form(), self.params()))
-        layout.addWidget(self.btn_sraf)
-        layout.addStretch(1)
-
-        self.cmb_form.currentIndexChanged.connect(lambda _i: self._sync_rows())
-        self._sync_rows()
+        self._rows: list[_RuleRow] = []
+        self.add_rule()
 
     # ------------------------------------------------------------------ state
-    def form(self) -> str:
-        return str(self.cmb_form.currentData())
-
-    def spin(self, form: str, key: str) -> Spin:
-        """The widget for one form parameter (used by tests and by callers that want to preset a value)."""
-        return self._spins[(form, key)]
-
-    def params(self) -> dict[str, float | int]:
-        form = self.form()
-        out: dict[str, float | int] = {}
-        for spec in SRAF_FORMS[form]:
-            value = self._spins[(form, spec.key)].value()
-            out[spec.key] = int(value) if spec.integer else float(value)
+    def rules(self) -> list[SrafRule]:
+        out: list[SrafRule] = []
+        for row in self._rows:
+            values = {field: float(row.spins[field].value()) for field in FIELDS}
+            out.append(SrafRule(type=str(row.combo.currentData()), space=values["space"], width=values["width"],
+                                sraf_width=values["sraf_width"], length=values["length"],
+                                extension=values["extension"]))
         return out
 
-    def set_form(self, form: str) -> None:
-        self.cmb_form.setCurrentIndex(max(0, self.cmb_form.findData(form)))
+    def add_rule(self, rule: SrafRule | None = None) -> None:
+        """Append one editable rule row (defaults to a bar rule matching every target width)."""
+        rule = rule_defaults("bar") if rule is None else rule
+        row = self.table.rowCount()
+        self.table.insertRow(row)
+        combo = QComboBox(self)
+        for key in SRAF_TYPES:
+            combo.addItem(key, key)
+        combo.setCurrentIndex(max(0, combo.findData(rule.type)))
+        combo.setToolTip(tr("sraf.tip.type"))
+        spins: dict[str, QDoubleSpinBox] = {}
+        for column, field in enumerate(FIELDS, start=1):
+            low, high, step = SPIN_SPECS[field]
+            spin = QDoubleSpinBox(self)
+            spin.setRange(low, high)
+            spin.setSingleStep(step)
+            spin.setDecimals(1)
+            spin.setKeyboardTracking(False)
+            spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)   # arrows stole the room the value needs
+            spin.setValue(float(getattr(rule, field)))
+            spin.setToolTip(tr(f"sraf.tip.{field}"))
+            spins[field] = spin
+            self.table.setCellWidget(row, column, spin)
+        button = QPushButton("×", self)
+        button.setToolTip(tr("sraf.remove"))
+        button.setFixedWidth(26)
+        self.table.setCellWidget(row, 0, combo)
+        self.table.setCellWidget(row, len(COLUMNS) - 1, button)
+        editor = _RuleRow(combo, spins, button, rule.type)
+        self._rows.append(editor)
+        combo.currentIndexChanged.connect(lambda _i, ed=editor: self._on_type_changed(ed))
+        button.clicked.connect(lambda _checked=False, ed=editor: self._remove_row(ed))
+        self.table.scrollToBottom()
+
+    def set_rules(self, rules: list[SrafRule]) -> None:
+        """Replace the whole table (used by tests and programmatic callers)."""
+        while self._rows:
+            self._remove_row(self._rows[-1])
+        for rule in rules:
+            self.add_rule(rule)
+
+    def _remove_row(self, editor: _RuleRow) -> None:
+        if editor not in self._rows:
+            return
+        row = self._rows.index(editor)
+        self._rows.pop(row)
+        self.table.removeRow(row)
+
+    def _on_type_changed(self, editor: _RuleRow) -> None:
+        new_kind = str(editor.combo.currentData())
+        if new_kind == editor.kind:
+            return
+        old_defaults, new_defaults = rule_defaults(editor.kind), rule_defaults(new_kind)
+        for field, spin in editor.spins.items():
+            if abs(spin.value() - float(getattr(old_defaults, field))) < 1e-9:
+                spin.setValue(float(getattr(new_defaults, field)))
+        editor.kind = new_kind
 
     def set_interactive(self, on: bool) -> None:
-        """Lock the tab while an engine is being prepared or assists are being placed."""
+        """Lock the tab while an engine is being prepared or rules are being placed."""
         self.setEnabled(on)
-
-    def _sync_rows(self) -> None:
-        current = self.form()
-        for form, rows in self._rows.items():
-            for label, spin in rows:
-                visible = form == current
-                label.setVisible(visible)
-                spin.setVisible(visible)
-        self.lbl_form_hint.setText(tr(f"sraf.hint.{current}"))
 
     # ------------------------------------------------------------------ text
     def retranslate(self) -> None:
         self.lbl_hint.setText(tr("sraf.hint"))
-        self.lbl_form.setText(tr("sraf.form"))
-        for i, key in enumerate(SRAF_FORM_KEYS):
-            self.cmb_form.setItemText(i, tr(f"sraf.form.{key}"))
-        for (_form, key), label in self._labels.items():
-            label.setText(tr(f"sraf.param.{key}"))
+        self.table.setHorizontalHeaderLabels([tr(f"sraf.col.{name}") for name in COLUMNS])
+        for column, name in enumerate(COLUMNS):
+            header = self.table.horizontalHeaderItem(column)
+            if header is not None and name != "remove":
+                header.setToolTip(tr(f"sraf.tip.{name}"))
+        for row in self._rows:
+            row.combo.setToolTip(tr("sraf.tip.type"))
+            for field, spin in row.spins.items():
+                spin.setToolTip(tr(f"sraf.tip.{field}"))
+            row.button.setToolTip(tr("sraf.remove"))
+        self.btn_add.setText(tr("sraf.add"))
         self.btn_sraf.setText(tr("sraf.place"))
-        self._sync_rows()
-
-
-def _make_spin(parent: QWidget, spec: SrafParam) -> Spin:
-    if spec.integer:
-        int_spin = QSpinBox(parent)
-        int_spin.setRange(int(spec.minimum), int(spec.maximum))
-        int_spin.setSingleStep(int(spec.step))
-        int_spin.setValue(int(spec.default))
-        int_spin.setKeyboardTracking(False)
-        return int_spin
-    float_spin = QDoubleSpinBox(parent)
-    float_spin.setRange(spec.minimum, spec.maximum)
-    float_spin.setSingleStep(spec.step)
-    float_spin.setDecimals(1)
-    float_spin.setSuffix(" nm")
-    float_spin.setValue(spec.default)
-    float_spin.setKeyboardTracking(False)
-    return float_spin

@@ -10,9 +10,9 @@ from .presets import CASES, NODES, case_by_key, node_by_key, node_matching
 from .recipe import Case, Node, Optics, Recipe, Text, layout_extent, prewarm
 from .source import Source
 from .source_io import read_source_map, write_source_map
-from .sraf import assist_key, place_assists
+from .sraf import SrafRule, assist_key, place_assists, place_rules
 
-__all__ = ["CASES", "NODES", "Case", "Node", "Optics", "Recipe", "Source", "Text", "anchor_threshold",
+__all__ = ["CASES", "NODES", "Case", "Node", "Optics", "Recipe", "Source", "SrafRule", "Text", "anchor_threshold",
            "anchored_model", "assist_key", "busiest_layer", "case_by_key", "layers_of", "layout_extent",
-           "node_by_key", "node_matching", "place_assists", "prewarm", "read_polygons", "read_source_map",
-           "resist_threshold", "write_polygons", "write_source_map"]
+           "node_by_key", "node_matching", "place_assists", "place_rules", "prewarm", "read_polygons",
+           "read_source_map", "resist_threshold", "write_polygons", "write_source_map"]

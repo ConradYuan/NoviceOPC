@@ -37,11 +37,12 @@ from ..process import (
     Node,
     Optics,
     Recipe,
+    SrafRule,
     assist_key,
     case_by_key,
     node_by_key,
     node_matching,
-    place_assists,
+    place_rules,
 )
 from ..process.layout_io import read_polygons, write_polygons
 from .canvas import MAX_BIAS, PreviewCanvas
@@ -424,24 +425,26 @@ class MainWindow(QMainWindow):
         self.canvas.set_layers(self.polygons, self.visible)
         self.layers.set_layers(self.polygons, self.visible, self.simulated, self.assists)
 
-    def place_assists(self, form: str = "bar", params: dict[str, float | int] | None = None) -> None:
-        """Place rule-based assist features of `form` beside the target, off the GUI thread.
+    def place_assists(self, rules: list[SrafRule] | None = None) -> None:
+        """Place all SRAF rules from the SRAF tab beside the target, off the GUI thread.
 
-        The form and its parameters come from the SRAF tab (`process.sraf.SRAF_FORMS`). The placement is cheap; the
-        printability check behind it images the mask several times, which is why it runs on the worker like any other
-        slow step."""
+        Every enabled rule is applied in table order and their assists are combined; the printability check behind the
+        placement images the mask several times, which is why it runs on the worker like any other slow step."""
         target = self._target()
         if not target:
             self.statusBar().showMessage(tr("msg.sraf_no_target"), 5000)
             return
         if self.busy:
             return
-        options = dict(params or {})
+        rule_list = list(rules or [])
+        if not rule_list:
+            self.statusBar().showMessage(tr("msg.sraf_no_rules"), 5000)
+            return
         self._sraf_key = assist_key(target, occupied=list(self.polygons), existing=sorted(self.assists))
         key = self._sraf_key
         model = self._recipe().model_for(target + self._assists())
         self._set_busy(tr("status.placing_sraf"))
-        self._sraf_task = submit(lambda: place_assists(target, model, form=form, options=options, layer=key),
+        self._sraf_task = submit(lambda: place_rules(target, model, rule_list, layer=key),
                                  self._on_assists_placed)
 
     def _on_assists_placed(self, bars: object, error: Exception | None) -> None:
