@@ -208,6 +208,8 @@ EL 带「≥」是因为默认剂量网格（±12%）还不够宽，真实窗口
   `fragments` / `mrc` / `rule` / `model` / `inverse` / `sraf`）做成 JSON；`opc --config PATH` 读入、`--print-defaults`
   出模板、显式 flag 覆盖同名字段、报告 `opc.options` 回显全量生效值；`model.init_from_rule: true` 被明确拒绝（vendor
   内核声明但无阶段读取）。GUI 自动 OPC、MRC 循环约束、verify / PV band 仍是后续候选。
+- 停止支持 Python 3.10（**已完成 2026-12-21**）：3.10 的 CI / CLI 反复出问题，最低版本提高到 3.11；ruff / mypy
+  目标升到 3.11，CI 矩阵改为 Python 3.11 / 3.13。
 - 工作区存盘：把实验记录、当前选择与视图布局存回工程文件。
 - Bossung 曲线 ↔ 画布高亮联动；并排双画布的前后对比。
 - SRAF 的条间距按 MRC 规则反查（`clearance` 仍是常数）；单根辅助条的手动增删。

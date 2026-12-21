@@ -28,7 +28,7 @@ git clone https://github.com/ConradYuan/NoviceOPC.git
 cd NoviceOPC
 ```
 
-要求：**Python ≥ 3.10**（开发机上是 3.13），Windows / Linux / macOS 都可以。运行依赖是 numpy、scipy、gdstk、shapely、contourpy 和 PySide6-Essentials，这些包在主流平台都有预编译 wheel，正常情况下不需要本地编译。
+要求：**Python ≥ 3.11**（3.10 已停止支持，开发机上是 3.13），Windows / Linux / macOS 都可以。运行依赖是 numpy、scipy、gdstk、shapely、contourpy 和 PySide6-Essentials，这些包在主流平台都有预编译 wheel，正常情况下不需要本地编译。
 
 建议装在独立的环境里，两种方式任选：
 

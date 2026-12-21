@@ -36,6 +36,11 @@
   `quasar:sigma_in=0.6,sigma_out=0.9,opening=30,rotate=45`、`multipole:poles=6`、`gaussian:sigma=0.2`），
   非法形状、越界值与形状不读取的参数以退出码 2 拒绝；报告里的 `process.source` 写扩展形状描述。
 
+### 改动
+
+- **停止支持 Python 3.10**：3.10 上的 CI / CLI 问题不再处理。`requires-python` 升为 `>=3.11`、移除 3.10 classifier，
+  ruff 与 mypy 目标版本升到 3.11，CI 矩阵改为 **Python 3.11 / 3.13** × Ubuntu / Windows / macOS。
+
 ### 修复
 
 - **规则不匹配时旧 SRAF 还留在版图上**：放置是「替换辅助层」语义，但新规则一个都不匹配（例如 `width` 小于所有边的目标
