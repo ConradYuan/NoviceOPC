@@ -56,6 +56,21 @@ def _pump(seconds: float) -> None:
         time.sleep(0.01)
 
 
+def _wait_for(condition, timeout: float = 15.0) -> bool:
+    """Pump the event loop until `condition()` holds, or `timeout` seconds pass; True when it did.
+
+    A settle timer fires on the event loop, not on the wall clock: on a loaded CI runner a fixed `_pump` can return
+    before the timer event was delivered, so waits for a visible effect poll the effect instead of the duration."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        QApplication.processEvents()
+        if condition():
+            return True
+        time.sleep(0.01)
+    QApplication.processEvents()
+    return bool(condition())
+
+
 def _grab_point(win, index):
     seg = win.canvas.view.to_screen(fragment_segments(win.canvas.engine.fl, win.canvas.engine.deltas))
     return seg[index].mean(axis=0)
@@ -803,7 +818,6 @@ def test_annular_has_a_real_ring_after_switching_from_conventional(win):
 def test_painting_a_freeform_pixel_source_recomputes_after_the_brush_settles(win):
     from PySide6.QtGui import QMouseEvent
 
-    from noviceopc.gui.panels.params import PIXEL_SETTLE_MS
     from noviceopc.process.source import PIXEL_N
 
     panel, view = win.params, win.params.source_view
@@ -831,9 +845,9 @@ def test_painting_a_freeform_pixel_source_recomputes_after_the_brush_settles(win
     view.mouseReleaseEvent(event(QMouseEvent.Type.MouseButtonRelease, Qt.RightButton))
     assert win.canvas.engine.imager.source.pixels[lit] == 1.0     # release still only arms the settle timer
     assert panel._pixel_timer.isActive()
-    _pump(PIXEL_SETTLE_MS / 1000.0 + 0.2)
-    assert win.canvas.engine.imager.source.pixels[lit] == 0.0     # recomputed once the brush was still
-    assert not panel._pixel_timer.isActive()
+    panel.cancel_reanchor()                                     # keep the 600 ms re-anchor out of this test
+    assert _wait_for(lambda: win.canvas.engine.imager.source.pixels[lit] == 0.0)
+    assert not panel._pixel_timer.isActive()                    # recomputed once the brush was still
     assert float(view.intensity()[int((cy + 1.12) / 2.24 * (view.intensity().shape[0] - 1)),
                                   int((cx + 1.12) / 2.24 * (view.intensity().shape[1] - 1))]) == 0.0
     panel.cancel_reanchor()                                     # do not let the 600 ms re-anchor fire mid-test
@@ -842,8 +856,7 @@ def test_painting_a_freeform_pixel_source_recomputes_after_the_brush_settles(win
     view.mousePressEvent(event(QMouseEvent.Type.MouseButtonPress, Qt.LeftButton))
     view.mouseReleaseEvent(event(QMouseEvent.Type.MouseButtonRelease, Qt.LeftButton))
     assert win.canvas.engine.imager.source.pixels[lit] == 0.0
-    _pump(PIXEL_SETTLE_MS / 1000.0 + 0.2)
-    assert win.canvas.engine.imager.source.pixels[lit] == 1.0
+    assert _wait_for(lambda: win.canvas.engine.imager.source.pixels[lit] == 1.0)
     assert view.grab().width() > 0
     panel.cancel_reanchor()
     win.canvas._timer.stop()
@@ -852,7 +865,6 @@ def test_painting_a_freeform_pixel_source_recomputes_after_the_brush_settles(win
 def test_rapid_pixel_strokes_are_coalesced_into_one_recompute(win):
     from PySide6.QtGui import QMouseEvent
 
-    from noviceopc.gui.panels.params import PIXEL_SETTLE_MS
     from noviceopc.process.source import PIXEL_N
 
     panel, view = win.params, win.params.source_view
@@ -878,7 +890,9 @@ def test_rapid_pixel_strokes_are_coalesced_into_one_recompute(win):
     assert not calls                                            # both strokes happen inside one settle window
     assert win.canvas.engine.imager.source.pixels[first] == 1.0
     assert panel._pixel_timer.isActive()
-    _pump(PIXEL_SETTLE_MS / 1000.0 + 0.2)
+    panel.cancel_reanchor()                                     # keep the delayed re-anchor out of this test
+    assert _wait_for(lambda: len(calls) >= 1)
+    _pump(0.2)                                                  # a stray second timer would have fired by now
     assert len(calls) == 1                                     # one recompute for the whole burst
     after = win.canvas.engine.imager.source
     assert after.kind == "pixel" and after.pixels[first] == 0.0 and after.pixels[second] == 0.0
@@ -929,7 +943,6 @@ def test_choosing_a_node_syncs_the_source_form_and_preview(win):
 def test_pixel_brush_intensity_and_grid_size_are_adjustable(win):
     from PySide6.QtGui import QMouseEvent
 
-    from noviceopc.gui.panels.params import PIXEL_SETTLE_MS
     from noviceopc.process.source import PIXEL_N
 
     panel, view = win.params, win.params.source_view
@@ -951,17 +964,15 @@ def test_pixel_brush_intensity_and_grid_size_are_adjustable(win):
     view.mouseReleaseEvent(release)
     assert view.source.pixels[lit] == pytest.approx(0.5)          # the brush writes grayscale, not just 0/1
     assert win.canvas.engine.imager.source.pixels[lit] == 1.0
-    _pump(PIXEL_SETTLE_MS / 1000.0 + 0.2)
-    assert win.canvas.engine.imager.source.pixels[lit] == pytest.approx(0.5)
     panel.cancel_reanchor()
+    assert _wait_for(lambda: abs(win.canvas.engine.imager.source.pixels[lit] - 0.5) < 1e-6)
     win.canvas._timer.stop()
 
     panel.sp_pixel_grid.setValue(5)                               # resample to a coarser grid
     assert view.source.pixel_n == 5 and len(panel._pixels) == 25
     assert panel._pixel_timer.isActive()
     assert win.canvas.engine.imager.source.pixel_n == PIXEL_N      # not until the grid change settles
-    _pump(PIXEL_SETTLE_MS / 1000.0 + 0.2)
-    assert win.canvas.engine.imager.source.pixel_n == 5
+    assert _wait_for(lambda: win.canvas.engine.imager.source.pixel_n == 5)
     assert view.grab().width() > 0
     panel.cancel_reanchor()
     win.canvas._timer.stop()
