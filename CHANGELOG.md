@@ -7,6 +7,13 @@
 
 ### 新增
 
+- **`opc --config` 全量参数配置**：`noviceopc.process.opc_config`（无 Qt）把整个 `OPCOptions` 做成 JSON 配方——顶层
+  `version`（1）、`stages` 与 `fragments`、`mrc`、`rule`、`model`、`inverse`、`sraf` 六节，字段名与内核 dataclass 一致；
+  缺省沿用默认值，未知键/类型错误/越界值报出具体字段并以退出码 2 拒绝；`model.init_from_rule: true` 明确拒绝（内核声明
+  但无阶段读取）。`opc --print-defaults` 输出默认配方当模板；`opc --config PATH` 读入后由显式 flag（`--stage`、`--bias`、
+  `--max-iter`、`--sraf*`、`--sraf-layer`）覆盖同名字段；报告新增 `opc.options`（实际生效全部参数）、`opc.sraf.settings`
+  补 `layer_datatype`/`pitch`/`clearance` 等全部字段、`input.config` 记录路径；`opc.sraf.enabled` 改看 `stages` 是否含
+  `sraf`（配置开启即可，无需再传 `--sraf`）。
 - **光源调节开放与可视化**：「参数」页签支持 10 种照明——常规（圆形）、环形、偶极（x/y）、四极（45°）、
   十字四极（0/90°）、五极（四极 + 中心极）、多极（N 极，任意旋转，可加中心极）、高斯、椭圆 / 椭圆环、自由像素；
   表单按 `process.source.KIND_FIELDS` 只显示当前形状读取的参数（σ、σ_in/σ_out、扇区张角、旋转角、极数、中心极半径、

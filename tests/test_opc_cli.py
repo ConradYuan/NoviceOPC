@@ -37,6 +37,12 @@ def test_opc_case_writes_a_mask_and_a_report(tmp_path, capsys):
     assert data["opc"]["stage"] == "model"
     assert data["opc"]["epe_after_nm"]["rms"] <= data["opc"]["epe_before_nm"]["rms"]
     assert data["opc"]["prints"] is True and data["opc"]["epe_saturated"] is False
+    from noviceopc.process import default_opc_config
+
+    expected = default_opc_config()
+    expected["model"]["max_iter"] = 2                          # --max-iter is what the run actually used
+    assert data["opc"]["options"] == expected
+    assert data["input"]["config"] is None
     from noviceopc.process import case_by_key, layout_extent
 
     case = case_by_key("isolated_line")

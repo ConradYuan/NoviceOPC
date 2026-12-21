@@ -14,9 +14,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..kernel.geometry import Polygon
-from ..kernel.opc.common import OPCOptions, OPCResult, ProcessModel, SRAFOptions
+from ..kernel.opc.common import OPCOptions, OPCResult, ProcessModel, RuleOptions
 from ..kernel.opc.engine import correct
 from ..process.layout_io import write_polygons
+from ..process.opc_config import default_opc_config_text, opc_options_to_dict, read_opc_config
 from .common import Layout, Usage, add_inputs, add_process, derive_output, jsonable, load, parse_layer, source_text
 
 STAGES = ("rule", "model", "inverse")
@@ -57,11 +58,19 @@ def _parser() -> argparse.ArgumentParser:
         epilog="examples:\n"
                "  noviceopc opc layout.gds --node node_45 --out fixed.gds\n"
                "  noviceopc opc layout.gds --node node_45 --layer 1:0 --stage rule --sraf\n"
-               "  noviceopc opc --case dense_lines --report report.json",
+               "  noviceopc opc --case dense_lines --report report.json\n"
+               "  noviceopc opc --case dense_lines --config opc.json --report report.json\n"
+               "  noviceopc opc --print-defaults > opc.json      # every option, as a starting point",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     add_inputs(ap)
     add_process(ap)
-    ap.add_argument("--stage", choices=STAGES, default="model", help="OPC engine to run (default: model)")
+    ap.add_argument("--config", metavar="PATH",
+                    help="JSON file with the full OPC options: stages, fragments, mrc, rule, model, inverse, sraf "
+                         "(see --print-defaults); explicit flags on this command line override it")
+    ap.add_argument("--print-defaults", action="store_true",
+                    help="print the default OPC options as JSON (a --config template) and exit")
+    ap.add_argument("--stage", choices=STAGES, default=None,
+                    help="OPC engine to run (default: model, or the stage given in --config)")
     ap.add_argument("--bias", metavar="SPACE:NM", type=_bias, action="append",
                     help="rule stage: bias (nm) applied where the free space in front of an edge is SPACE nm; "
                          "repeatable, interpolated between the points")
@@ -94,7 +103,7 @@ class _Run:
     out_path: Path
     seconds: float
     assists: list[Polygon]                 # the bars as written: retinted to --sraf-layer when one was given
-    sraf: SRAFOptions                      # the settings actually used, so the report states the defaults
+    options: OPCOptions                    # the options actually used (config + flags), echoed in full by the report
     prints: bool                           # the corrected mask produces a printed contour
     saturated: bool                        # every target edge's EPE saturated at +-search after OPC
 
@@ -131,13 +140,13 @@ def _bar_geometry(polys: Sequence[Polygon]) -> list[dict[str, object]]:
 
 
 def _sraf_report(run: _Run) -> dict[str, object]:
-    sr = run.sraf
+    sr = run.options.sraf
     return {
-        "enabled": bool(run.args.sraf),
+        "enabled": "sraf" in run.options.stages,
         "settings": {"width_nm": sr.width, "distance_nm": sr.distance, "pitch_nm": sr.pitch,
                      "max_bars": sr.max_bars, "min_space_nm": sr.min_space, "clearance_nm": sr.clearance,
                      "inset_nm": sr.inset, "min_edge_nm": sr.min_edge, "min_width_nm": sr.min_width,
-                     "check_print": sr.check_print},
+                     "check_print": sr.check_print, "layer_datatype": sr.layer_datatype},
         "placed": len(run.assists),
         "bars": _bar_geometry(run.assists),
     }
@@ -154,7 +163,7 @@ def _report(run: _Run) -> dict[str, object]:
     grid = model.grid_for(layout.target)
     return {
         "input": {"source": layout.source, "case": layout.case, "layers": layout.labels,
-                  "polygons": len(layout.target)},
+                  "polygons": len(layout.target), "config": run.args.config},
         "process": {
             "node": layout.node_key,
             "wavelength_nm": recipe.optics.wavelength,
@@ -171,6 +180,7 @@ def _report(run: _Run) -> dict[str, object]:
         },
         "opc": {
             "stage": result.stage_used,
+            "options": opc_options_to_dict(run.options),
             "sraf": _sraf_report(run),
             "iterations": len(result.log),
             "seconds": run.seconds,
@@ -199,14 +209,16 @@ def _print_summary(run: _Run) -> None:
         assists = f", {len(run.assists)} assist on layer {key[0]}:{key[1]}"
     where = f"{', '.join(layout.labels)}, " if layout.labels else ""
     print(f"input     {layout.source}  ({where}{len(layout.target)} polygon(s))")
+    if args.config:
+        print(f"config    {args.config}")
     print(f"process   {optics.wavelength:g} nm, NA {optics.na:g}"
           f"{f', n {optics.n_image:g}' if optics.n_image != 1.0 else ''}, {source_text(optics.source)}"
           f"{f', node {layout.node_key}' if layout.node_key else ''}")
     print(f"sampling  {recipe.pixel:g} nm pixel, {model.margin:g} nm margin, grid {grid.nx}x{grid.ny}, "
           f"tone {recipe.tone}")
     print(f"anchor    {recipe.anchor_cd:g} nm {recipe.anchor_shape} -> threshold {recipe.threshold():.4f}")
-    print(f"opc       {result.stage_used}{' + sraf' if args.sraf else ''}, {len(result.log)} iteration(s), "
-          f"{run.seconds:.1f} s -> {len(result.polygons)} polygon(s){assists}")
+    print(f"opc       {result.stage_used}{' + sraf' if 'sraf' in run.options.stages else ''}, "
+          f"{len(result.log)} iteration(s), {run.seconds:.1f} s -> {len(result.polygons)} polygon(s){assists}")
     print(f"EPE       rms {before['rms']:.2f} -> {after['rms']:.2f} nm, "
           f"max {before['max']:.2f} -> {after['max']:.2f} nm")
     if not run.prints:
@@ -226,20 +238,31 @@ def _progress(stage: str, it: int, rms: float, mx: float) -> None:
     print(f"  [{stage} {it:2d}] rms {rms:7.2f} nm  max {mx:7.2f} nm", file=sys.stderr)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    ap = _parser()
-    args = ap.parse_args(argv)
-    try:
-        layout = load(args)
-    except Usage as exc:
-        print(exc, file=sys.stderr)
-        return 2
+def _rule_active(rule: RuleOptions) -> bool:
+    """Whether the rule stage can move geometry at all (an all-zero table and no serif/hammerhead changes nothing)."""
+    return (any(abs(bias) > 1e-12 for _, bias in rule.bias_table)
+            or rule.serif > 0.0 or rule.notch > 0.0
+            or rule.hammer_ext > 0.0 or rule.hammer_wing > 0.0 or rule.hammer_len > 0.0
+            or abs(rule.contact_bias) > 1e-12)
 
-    options = OPCOptions(stages=("sraf", args.stage) if args.sraf else (args.stage,))
+
+def _options(args: argparse.Namespace) -> OPCOptions:
+    """Build the engine options: --config first, then the explicit flags, which always win over the file."""
+    if args.config:
+        try:
+            options = read_opc_config(args.config)
+        except ValueError as exc:
+            raise Usage(f"--config {args.config}: {exc}") from exc
+    else:
+        options = OPCOptions()
+    stage = args.stage or next((s for s in options.stages if s in STAGES), "model")
+    sraf_on = "sraf" in options.stages or bool(args.sraf)
+    options.stages = ("sraf", stage) if sraf_on else (stage,)
     sraf_flags = (args.sraf_layer, args.sraf_width, args.sraf_distance, args.sraf_max_bars)
-    if not args.sraf and any(flag is not None for flag in sraf_flags):
-        print("note: the --sraf-* options only matter with --sraf; ignored", file=sys.stderr)
-    if args.sraf:
+    if not sraf_on and any(flag is not None for flag in sraf_flags):
+        print("note: the --sraf-* options only matter with --sraf or 'sraf' in the config stages; ignored",
+              file=sys.stderr)
+    if sraf_on:
         if args.sraf_width is not None:
             options.sraf.width = args.sraf_width
         if args.sraf_distance is not None:
@@ -252,13 +275,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         options.model.max_iter = args.max_iter
     if args.bias:
         options.rule.bias_table = sorted(args.bias)
-        if args.stage != "rule":
+        if stage != "rule":
             print("note: --bias only affects the rule stage; ignored", file=sys.stderr)
-    elif args.stage == "rule" and not args.sraf:
-        print("note: the rule stage has no bias table, so the mask comes back unchanged; "
-              "pass --bias SPACE:NM to move edges", file=sys.stderr)
+    elif stage == "rule" and not _rule_active(options.rule) and not sraf_on:
+        print("note: the rule stage has no active rule (bias, serif, notch, hammerhead or contact bias), so the mask "
+              "comes back unchanged; pass --bias SPACE:NM or set rule options in --config", file=sys.stderr)
     if args.verbose:
         options.progress = _progress
+    return options
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    ap = _parser()
+    args = ap.parse_args(argv)
+    if args.print_defaults:
+        print(default_opc_config_text(), end="")
+        return 0
+    try:
+        layout = load(args)
+        options = _options(args)
+    except Usage as exc:
+        print(exc, file=sys.stderr)
+        return 2
 
     model = _model(layout)
     started = time.perf_counter()
@@ -283,7 +321,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     prints, saturated = _verdict(model, layout.target, result, options)
-    run = _Run(args, layout, result, out_path, seconds, assists, options.sraf, prints, saturated)
+    run = _Run(args, layout, result, out_path, seconds, assists, options, prints, saturated)
     if args.report:
         report = jsonable(_report(run))
         try:

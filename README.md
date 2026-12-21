@@ -139,6 +139,8 @@ noviceopc opc layout.gds --node node_45 --out fixed.gds              # 批处理
 noviceopc opc layout.gds --node node_45 --layer 1:0 --stage rule --bias 90:0 --bias 200:8
 noviceopc opc layout.gds --node node_45 --layer 1:0 --sraf --sraf-layer 5:2 --sraf-width 36
 noviceopc opc --case dense_lines --report report.json                # 教学案例，顺带存一份 JSON 报告
+noviceopc opc --print-defaults > opc.json                            # 导出完整默认 OPC 参数（--config 模板）
+noviceopc opc --case dense_lines --config opc.json --report report.json   # 全量参数走配置文件
 
 noviceopc simulate layout.gds --node node_45 --out-print printed.gds # 按画出来的样子印（不做 OPC）
 noviceopc simulate --case line_end --quality draft --report report.json
@@ -167,6 +169,19 @@ noviceopc pw --case isolated_line --source-file quasar.src    # 读入光源图�
 印制轮廓，而不是把饱和值当成绩效：报告 `opc` 里写 `prints: false`（没印出东西），或 `prints: true` 且
 `epe_saturated: true`（全桥连、边都没分辨出来），摘要给出 `verdict`，stderr 明确警告，并以**退出码 3** 结束——掩模与
 报告仍写出供检查。正常修正退出码为 0；`3` 表示「跑完了，但这不是一次成功的修正」。
+
+**OPC 配置（`--config` / `--print-defaults`）**：`opc` 的完整引擎参数可以写进一个 JSON 文件交给 `--config PATH`：顶层可写
+`version`（须为 1）、`stages`（如 `["sraf","model"]`）以及 `fragments`、`mrc`、`rule`、`model`、`inverse`、`sraf` 六节，
+字段名与 `kernel.opc.common.OPCOptions` 一一对应（`fragments`：`max_len / min_len / corner_len / lineend_max`；
+`mrc`：`grid / max_bias / max_step / min_step / max_jog / min_width / min_space`；`rule`：`bias_table / serif / notch /
+hammer_ext / hammer_wing / hammer_len / contact_bias / contact_max / max_space`；`model`：`max_iter / gain / tol / search /
+init_from_rule`；`inverse`：`pixel / iterations / step / steepness / gamma_binary / tv / min_feature / manhattan / simplify /
+init`；`sraf`：`width / distance / pitch / max_bars / min_space / clearance / inset / min_edge / min_width / check_print /
+layer_datatype`）。缺省的节或字段沿用内核默认值；未知键、类型错误、越界值都会以退出码 2 报出具体键名——其中
+`model.init_from_rule: true` 会被明确拒绝（vendor 内核声明了这个字段但没有任何阶段读取它）。`--print-defaults` 打印一份
+完整默认配置当模板。显式命令行 flag（`--stage`、`--bias`、`--max-iter`、`--sraf`、`--sraf-width/-distance/-max-bars、
+--sraf-layer`）覆盖配置文件里的对应项，其余配置原样保留。`--report` 的 `opc.options` 回声本次实际生效的全部参数，
+`input.config` 记下配置路径；`opc.sraf.enabled` 看的是 `stages` 里有没有 `sraf`（配置文件开了就不必再传 `--sraf`）。
 
 两处故意不猜，三个命令一致：版图有多层时必须显式给 `--layer L[:D]`，版图文件必须显式给 `--node`——版图本身不带
 扫描机，猜错这两样会安静地做在错的东西上。`--stage rule|model|inverse`、`--sraf`、`--bias SPACE:NM` 属于 `opc`；

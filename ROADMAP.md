@@ -204,6 +204,10 @@ EL 带「≥」是因为默认剂量网格（±12%）还不够宽，真实窗口
   十字四极 / 五极 / 多极 / 高斯 / 椭圆 / 自由像素），表单按形状显示参数，实时预览瞳孔面强度分布；自由像素可调灰度
   笔刷与 N×N 网格，支持 `.src` / `.csv` / `.txt` / `.json` 光源图读写；`opc` / `simulate` / `pw` 新增
   `--source KIND[:key=value,...]` 与 `--source-file PATH`。
+- OPC 配置与参数开放（**已完成 2026-12-21，未发版**）：`process/opc_config.py` 把整个 `OPCOptions`（`stages` /
+  `fragments` / `mrc` / `rule` / `model` / `inverse` / `sraf`）做成 JSON；`opc --config PATH` 读入、`--print-defaults`
+  出模板、显式 flag 覆盖同名字段、报告 `opc.options` 回显全量生效值；`model.init_from_rule: true` 被明确拒绝（vendor
+  内核声明但无阶段读取）。GUI 自动 OPC、MRC 循环约束、verify / PV band 仍是后续候选。
 - 工作区存盘：把实验记录、当前选择与视图布局存回工程文件。
 - Bossung 曲线 ↔ 画布高亮联动；并排双画布的前后对比。
 - SRAF 的条间距按 MRC 规则反查（`clearance` 仍是常数）；单根辅助条的手动增删。
