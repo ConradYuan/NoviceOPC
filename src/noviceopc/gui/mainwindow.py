@@ -7,6 +7,7 @@ It also owns the layout: every layer of the file is kept here, and the engine's 
 user ticked for simulation. Which panels exist is not decided here -- see :data:`noviceopc.gui.panels.PANELS`."""
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, cast
 
 import numpy as np
@@ -28,9 +29,10 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..kernel.geometry import Polygon, bbox_of, rectangle
+from ..kernel.opc.common import OPCOptions, OPCResult, ProcessModel
 from ..kernel.optics import Grid
 from ..kernel.resist import ConstantThreshold
-from ..preview import TIERS, PreviewEngine, Quality, layout_extent
+from ..preview import TIERS, PreviewEngine, Quality, layout_extent, recover_deltas
 from ..process import (
     CASES,
     Case,
@@ -46,9 +48,10 @@ from ..process import (
 )
 from ..process.layout_io import read_polygons, write_polygons
 from .canvas import MAX_BIAS, PreviewCanvas
-from .history import History, Snapshot
+from .history import AssistState, History, Snapshot
 from .i18n import LANGUAGES, language, set_language, tr
 from .loader import Task, submit
+from .opc_dialog import AutoOpcDialog
 from .panels import BOTTOM, PANELS, PanelSpec
 from .panels.cases import CasesPanel
 from .panels.glossary import GlossaryPanel
@@ -88,6 +91,8 @@ class MainWindow(QMainWindow):
         self._ghost_index: int | None = None
         self._sraf_task: Task | None = None        # placing assist bars runs on the worker thread
         self._sraf_key: Layer | None = None
+        self._opc_options: OPCOptions | None = None     # last automatic-OPC settings, reopened next time
+        self._opc_config_path: str | None = None
         self.canvas = PreviewCanvas(self)
         self.setCentralWidget(self.canvas)
         self.session = Session(self)
@@ -157,6 +162,7 @@ class MainWindow(QMainWindow):
         self.act_draw = QAction(self)
         self.act_reset = QAction(self)
         self.act_auto = QAction(self)
+        self.act_opc = QAction(self)
         self.act_undo = QAction(self)
         self.act_redo = QAction(self)
         self.act_edit.setCheckable(True)
@@ -174,6 +180,7 @@ class MainWindow(QMainWindow):
         self.act_draw.triggered.connect(lambda: self._set_mode("draw"))
         self.act_reset.triggered.connect(self.reset_corrections)
         self.act_auto.triggered.connect(self.auto_step)
+        self.act_opc.triggered.connect(self.auto_opc)
         self.act_undo.triggered.connect(self.undo)
         self.act_redo.triggered.connect(self.redo)
 
@@ -191,6 +198,7 @@ class MainWindow(QMainWindow):
         bar.addAction(self.act_redo)
         bar.addAction(self.act_reset)
         bar.addAction(self.act_auto)
+        bar.addAction(self.act_opc)
         bar.addAction(self.act_fit)
         bar.addSeparator()
         self.lbl_quality = QLabel(self)
@@ -225,6 +233,7 @@ class MainWindow(QMainWindow):
         m_edit.addSeparator()
         m_edit.addAction(self.act_reset)
         m_edit.addAction(self.act_auto)
+        m_edit.addAction(self.act_opc)
         m_view = self.menuBar().addMenu("")
         m_view.addAction(self.act_fit)
         m_help = self.menuBar().addMenu("")
@@ -293,7 +302,7 @@ class MainWindow(QMainWindow):
                          (self.act_quit, "action.quit"), (self.act_fit, "action.fit"),
                          (self.act_about, "action.about"), (self.act_edit, "tool.edit"),
                          (self.act_draw, "tool.draw"), (self.act_reset, "action.reset"),
-                         (self.act_auto, "action.auto"), (self.act_undo, "hist.undo"),
+                         (self.act_auto, "action.auto"), (self.act_opc, "action.opc"), (self.act_undo, "hist.undo"),
                          (self.act_redo, "hist.redo")]:
             act.setText(tr(key))
         self.lbl_quality.setText(tr("label.quality"))
@@ -399,7 +408,8 @@ class MainWindow(QMainWindow):
         self.progress.setVisible(busy)
         self.canvas.busy_text = what
         self.canvas.update()
-        for w in (self.canvas, self.act_reset, self.act_auto, self.act_save, self.act_export, self.act_fit):
+        for w in (self.canvas, self.act_reset, self.act_auto, self.act_opc, self.act_save, self.act_export,
+                  self.act_fit):
             w.setEnabled(not busy)
         for spec in PANELS:
             spec.lock(self.panels[spec.key], not busy)
@@ -533,7 +543,8 @@ class MainWindow(QMainWindow):
 
         Returns False when the field would exceed the grid budget; the caller then puts the sets back."""
         eng = self._eng()
-        grid = eng.pm.grid_for(self._target() + self._assists())
+        base = eng.fixed_mask if eng.fixed_mask is not None else self._target()
+        grid = eng.pm.grid_for(list(base) + self._assists())
         if grid.nx * grid.ny > MAX_GRID_PIXELS:
             QMessageBox.warning(self, tr("tab.layers"),
                                 tr("msg.too_large").format(nx=grid.nx, ny=grid.ny, limit=MAX_GRID_PIXELS))
@@ -545,7 +556,39 @@ class MainWindow(QMainWindow):
         self._sync_layers()
         self._sync_window()
         self.canvas.render_now()
+        self._amend_history_assists()
         return True
+
+    def _assist_state(self) -> AssistState:
+        """The assist layers as history stores them: their polygons and whether each layer is drawn."""
+        return tuple((key, tuple(self.polygons.get(key, ())), key in self.visible) for key in sorted(self.assists))
+
+    def _apply_assist_state(self, state: AssistState) -> None:
+        """Restore the assist layers recorded in a history step."""
+        desired = {key: (list(polys), visible) for key, polys, visible in state}
+        for key in sorted(self.assists - set(desired)):
+            self.polygons.pop(key, None)
+            self.visible.discard(key)
+            self.simulated.discard(key)
+        self.assists = set()
+        for key, (polys, visible) in desired.items():
+            if not polys:
+                self.polygons.pop(key, None)
+                self.visible.discard(key)
+                self.simulated.discard(key)
+                continue
+            self.polygons[key] = polys
+            self.assists.add(key)
+            self.simulated.discard(key)
+            if visible:
+                self.visible.add(key)
+            else:
+                self.visible.discard(key)
+
+    def _amend_history_assists(self) -> None:
+        """Assist changes are not steps of their own: keep the current step's assist state up to date."""
+        self.history.amend_current_assists(self._assist_state())
+        self._sync_history()
 
     def _rebuild_target(self, title: str = "tab.layers") -> bool:
         """Re-fragment and re-render the engine from the simulated layers. False when the grid would be too large."""
@@ -665,7 +708,9 @@ class MainWindow(QMainWindow):
         epe = frame.epe
         rms = float(np.sqrt(np.mean(epe ** 2))) if len(epe) else 0.0
         worst = float(np.abs(epe).max()) if len(epe) else 0.0
-        return Snapshot(label, np.array(eng.deltas, dtype=float), rms, worst)
+        mask = tuple(eng.fixed_mask) if eng.fixed_mask is not None else None
+        return Snapshot(label, np.array(eng.deltas, dtype=float), rms, worst, mask=mask,
+                        assists=self._assist_state())
 
     def commit(self, label: str) -> None:
         """Record the mask as it is now. Renders first, so the EPE on the step is the number the user is looking at."""
@@ -690,9 +735,27 @@ class MainWindow(QMainWindow):
 
     def _apply_snapshot(self, snapshot: Snapshot | None) -> None:
         eng = self.canvas.engine
-        if snapshot is None or eng is None or len(snapshot.deltas) != len(eng.deltas):
+        if snapshot is None or eng is None:
             return
-        eng.deltas[:] = snapshot.deltas
+        if snapshot.mask is None and len(snapshot.deltas) != len(eng.deltas):
+            return
+        if snapshot.assists is not None:
+            self._apply_assist_state(snapshot.assists)
+        before = (eng.grid.nx, eng.grid.ny)
+        if snapshot.mask is None:
+            if len(snapshot.deltas) == len(eng.deltas):
+                eng.deltas[:] = snapshot.deltas
+            eng.set_fixed_mask(None)
+        else:
+            eng.set_fixed_mask(list(snapshot.mask))
+        eng.set_assists(self._assists())
+        if (eng.grid.nx, eng.grid.ny) != before:
+            self.canvas.fit()
+        if eng.fixed_mask is not None and self.canvas.selected is not None:
+            self.canvas.selected = None
+            self.canvas.selectionChanged.emit(None)
+        self._sync_layers()
+        self._sync_window()
         self.canvas.render_now()
         self._sync_history()
 
@@ -725,11 +788,12 @@ class MainWindow(QMainWindow):
         entries = self.history.entries
         snapshot = entries[self._ghost_index] if self._ghost_index is not None and self._ghost_index < len(entries) \
             else None
-        if snapshot is None or eng is None or len(snapshot.deltas) != len(eng.deltas):
+        if snapshot is None or eng is None or (snapshot.mask is None and len(snapshot.deltas) != len(eng.deltas)):
             self._ghost_index = None
             self.canvas.set_ghost(None)
         else:
-            self.canvas.set_ghost(eng.fl.build(snapshot.deltas.tolist()))
+            mask = list(snapshot.mask) if snapshot.mask is not None else eng.fl.build(snapshot.deltas.tolist())
+            self.canvas.set_ghost(mask)
         self._sync_history()
 
     def _sync_history(self) -> None:
@@ -775,7 +839,15 @@ class MainWindow(QMainWindow):
         self.act_draw.setChecked(mode == "draw")
 
     def reset_corrections(self) -> None:
-        self._eng().deltas[:] = 0.0
+        eng = self._eng()
+        before = (eng.grid.nx, eng.grid.ny)
+        eng.deltas[:] = 0.0
+        if eng.fixed_mask is not None:
+            eng.set_fixed_mask(None)
+            if (eng.grid.nx, eng.grid.ny) != before:
+                self.canvas.fit()
+            self.canvas.selected = None
+            self.canvas.selectionChanged.emit(None)
         self.canvas.request_render()
         self.commit(tr("hist.reset"))
 
@@ -784,9 +856,109 @@ class MainWindow(QMainWindow):
         eng, frame = self._eng(), self.canvas.frame
         if frame is None:
             return
+        if eng.fixed_mask is not None:
+            self.statusBar().showMessage(tr("msg.opc_locked"), 6000)
+            return
         eng.deltas = np.clip(eng.deltas - AUTO_GAIN * frame.epe, -MAX_BIAS, MAX_BIAS)
         self.canvas.request_render()
         self.commit(tr("hist.auto"))
+
+    # ------------------------------------------------------------------ automatic OPC
+    def _opc_model(self) -> ProcessModel:
+        """A process model matching the screen, with its own imager so the worker shares no kernel cache."""
+        eng = self._eng()
+        return ProcessModel(Optics.of(eng.imager).imager(), eng.pm.resist, eng.pm.tone, eng.pm.pixel,
+                            eng.pm.margin, eng.pm.supersample)
+
+    def auto_opc(self) -> None:
+        """Open the auto OPC dialog; the kernel runs on its worker, the accepted result is applied as one step."""
+        if self.busy or self.canvas.engine is None:
+            return
+        target = self._target()
+        if not target:
+            self.statusBar().showMessage(tr("msg.sraf_no_target"), 5000)
+            return
+        dialog = AutoOpcDialog(self, target, self._opc_model(), self._opc_options,
+                               config_path=self._opc_config_path, has_assists=bool(self.assists))
+        if not dialog.exec() or dialog.opc_result is None or dialog.opc_options is None:
+            return
+        self._opc_options = dialog.opc_options
+        self._opc_config_path = dialog.config_path
+        self._apply_auto_opc(dialog.opc_result, dialog.opc_options)
+
+    def _apply_auto_opc(self, result: OPCResult, options: OPCOptions) -> bool:
+        """Apply a kernel OPC result to the layout as one history step (undoable and comparable).
+
+        A result that is a set of fragment shifts (the model stage, a bias-only rule stage) goes into the fragments'
+        deltas, so they stay draggable; anything else (serifs, hammerheads, inverse contours) becomes a fixed corrected
+        mask. Bars from the kernel's sraf stage replace the target's assist layer; other assist layers stay as they
+        are, since the kernel corrected the target alone."""
+        eng = self._eng()
+        target = self._target()
+        if not target or not result.polygons:
+            return False
+        stage = result.stage_used or "model"
+        recovered = recover_deltas(eng.fl, result.polygons)
+        new_mask: list[Polygon] | None = None if recovered is not None else list(result.polygons)
+        new_deltas = np.asarray(recovered, dtype=float) if recovered is not None else None
+
+        sraf_on = "sraf" in options.stages
+        key: Layer | None = None
+        new_srafs: list[Polygon] | None = None
+        if sraf_on:
+            key = assist_key(target, occupied=list(self.polygons), existing=sorted(self.assists))
+            new_srafs = [replace(p, layer=key[0], datatype=key[1]) for p in result.srafs]
+        plan_polys = dict(self.polygons)
+        plan_assists = set(self.assists)
+        if sraf_on and key is not None:
+            if new_srafs:
+                plan_polys[key] = new_srafs
+                plan_assists.add(key)
+            else:
+                plan_polys.pop(key, None)
+                plan_assists.discard(key)
+        if new_mask is not None:
+            plan_mask = new_mask
+        elif new_deltas is not None:
+            plan_mask = eng.fl.build(list(new_deltas))
+        else:
+            return False
+        plan_assist_polys = [p for k in sorted(plan_assists) for p in plan_polys.get(k, [])]
+        grid = eng.pm.grid_for(plan_mask + plan_assist_polys)
+        if grid.nx * grid.ny > MAX_GRID_PIXELS:
+            QMessageBox.warning(self, tr("action.opc"),
+                                tr("msg.opc_too_large").format(nx=grid.nx, ny=grid.ny, limit=MAX_GRID_PIXELS))
+            return False
+
+        before_grid = (eng.grid.nx, eng.grid.ny)
+        if sraf_on and key is not None:
+            if new_srafs:
+                self.polygons[key] = new_srafs
+                self.visible.add(key)
+                self.simulated.discard(key)
+                self.assists.add(key)
+            else:
+                self.polygons.pop(key, None)
+                self.visible.discard(key)
+                self.simulated.discard(key)
+                self.assists.discard(key)
+        eng.set_fixed_mask(new_mask)
+        if new_deltas is not None:
+            eng.deltas[:] = new_deltas
+        eng.set_assists(self._assists())
+        if (eng.grid.nx, eng.grid.ny) != before_grid:
+            self.canvas.fit()
+        self.canvas.selected = None
+        self.canvas.selectionChanged.emit(None)
+        self._sync_layers()
+        self._sync_window()
+        self.canvas.render_now()
+        self.commit(tr("hist.opc").format(stage=stage))
+        frame = self.canvas.frame
+        rms = float(np.sqrt(np.mean(frame.epe ** 2))) if frame is not None and len(frame.epe) else 0.0
+        iters = max((int(entry.get("iter", 0)) for entry in result.log), default=0)
+        self.statusBar().showMessage(tr("msg.opc_applied").format(stage=stage, n=iters, rms=rms), 6000)
+        return True
 
     def open_gds(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, tr("action.open_gds"), "", "GDSII (*.gds *.gds2);;All files (*)")

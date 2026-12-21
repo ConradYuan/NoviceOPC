@@ -5,20 +5,63 @@ to is the engine's, and the window clears the history whenever it builds a new o
 what makes "undo" mean the same thing as "drag that edge back"."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.typing import NDArray
 
+from ..kernel.geometry import Polygon
+
+Layer = tuple[int, int]
+AssistLayer = tuple[Layer, tuple[Polygon, ...], bool]      # (layer key, polygons, drawn)
+AssistState = tuple[AssistLayer, ...]                     # sorted by layer key
+
 
 @dataclass(frozen=True)
 class Snapshot:
-    """One step: the fragment shifts and what they bought."""
+    """One step: the fragment shifts (or a fixed corrected mask) and what they bought.
+
+    `mask` is set when the step is a corrected mask that is not a set of fragment shifts (rule serifs /
+    hammerheads, inverse OPC): the engine draws `mask + assists` and the shifts are ignored. `assists` records the
+    assist layers at that step so undo / redo restores them together with the main mask."""
 
     label: str
     deltas: NDArray[np.float64]
     epe_rms: float
     epe_max: float
+    mask: tuple[Polygon, ...] | None = None
+    assists: AssistState | None = None
+
+
+def _polygon_key(poly: Polygon) -> tuple[object, ...]:
+    outer = tuple(np.round(np.asarray(poly.outer, dtype=float).ravel(), 6))
+    holes = tuple(tuple(np.round(np.asarray(h, dtype=float).ravel(), 6)) for h in poly.holes)
+    return (poly.layer, poly.datatype, outer, holes)
+
+
+def _same_polygons(a: tuple[Polygon, ...] | None, b: tuple[Polygon, ...] | None) -> bool:
+    if a is None or b is None:
+        return a is b
+    if len(a) != len(b):
+        return False
+    return all(_polygon_key(p) == _polygon_key(q) for p, q in zip(a, b, strict=True))
+
+
+def _same_assists(a: AssistState | None, b: AssistState | None) -> bool:
+    if a is None or b is None:
+        return a is b
+    if len(a) != len(b):
+        return False
+    return all(ka == kb and va == vb and _same_polygons(pa, pb)
+               for (ka, pa, va), (kb, pb, vb) in zip(a, b, strict=True))
+
+
+def _same_state(a: Snapshot, b: Snapshot) -> bool:
+    if not _same_polygons(a.mask, b.mask) or not _same_assists(a.assists, b.assists):
+        return False
+    if a.mask is not None or b.mask is not None:
+        return True                                           # with a fixed mask the shifts are not used
+    return a.deltas.shape == b.deltas.shape and np.allclose(a.deltas, b.deltas)
 
 
 class History:
@@ -63,8 +106,7 @@ class History:
         """Record a step. False when nothing changed since the current entry, so a drag that ends where it started
         does not add a line to the list."""
         current = self.current
-        if (current is not None and current.deltas.shape == snapshot.deltas.shape
-                and np.allclose(current.deltas, snapshot.deltas)):
+        if current is not None and _same_state(current, snapshot):
             return False
         del self._entries[self._index + 1:]
         self._entries.append(snapshot)
@@ -79,6 +121,15 @@ class History:
         self._entries = [snapshot]
         self._index = 0
         self._trimmed = 0
+
+    def amend_current_assists(self, assists: AssistState) -> None:
+        """Refresh the current step after an assist-layer change that is not a step of its own (placing SRAFs).
+
+        Without this an undo to the step before an automatic OPC run would restore the assists from before the manual
+        placement as well."""
+        current = self.current
+        if current is not None:
+            self._entries[self._index] = replace(current, assists=assists)
 
     def clear(self) -> None:
         self._entries = []

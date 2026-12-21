@@ -7,6 +7,14 @@
 
 ### 新增
 
+- **GUI 自动 OPC**：工具栏新增「自动 OPC…」对话框（`gui/opc_dialog.py`），可选 `rule` / `model` / `inverse` 阶段、
+  是否带 `sraf` 阶段、模型迭代上限、`tol`、逆向迭代数与 MRC（最小线宽/间距、最大位移、掩模网格），并可「载入
+  opc.json… / 保存配置…」（与 `opc --config` 同一 `process/opc_config` 格式）。对话框用后台线程调
+  `kernel.opc.engine.correct()`，`OPCOptions.progress` 经 Qt 信号刷新进度条与「第 n 轮 rms/max」，停止按钮在下一轮
+  迭代生效。结果作为实验记录的一步：可反解为碎片位移的（model、纯 bias 的 rule）写回 `deltas`，其余（serif /
+  hammerhead / inverse 轮廓）存为 `PreviewEngine.fixed_mask` 固定修正掩模（`preview/fit.py::recover_deltas` 反解并用
+  对称差校验，画布锁定碎片拖动并显示提示）；`sraf` 阶段结果写入辅助层。实验记录 `Snapshot` 增加 `mask` 与 `assists`
+  状态，撤销 / 重做 / 对比能一并还原固定掩模和辅助层；手动放 / 清辅助层时同步刷新当前步的辅助层快照。
 - **`opc --config` 全量参数配置**：`noviceopc.process.opc_config`（无 Qt）把整个 `OPCOptions` 做成 JSON 配方——顶层
   `version`（1）、`stages` 与 `fragments`、`mrc`、`rule`、`model`、`inverse`、`sraf` 六节，字段名与内核 dataclass 一致；
   缺省沿用默认值，未知键/类型错误/越界值报出具体字段并以退出码 2 拒绝；`model.init_from_rule: true` 明确拒绝（内核声明

@@ -207,7 +207,12 @@ EL 带「≥」是因为默认剂量网格（±12%）还不够宽，真实窗口
 - OPC 配置与参数开放（**已完成 2026-12-21，未发版**）：`process/opc_config.py` 把整个 `OPCOptions`（`stages` /
   `fragments` / `mrc` / `rule` / `model` / `inverse` / `sraf`）做成 JSON；`opc --config PATH` 读入、`--print-defaults`
   出模板、显式 flag 覆盖同名字段、报告 `opc.options` 回显全量生效值；`model.init_from_rule: true` 被明确拒绝（vendor
-  内核声明但无阶段读取）。GUI 自动 OPC、MRC 循环约束、verify / PV band 仍是后续候选。
+  内核声明但无阶段读取）。MRC 循环约束、verify / PV band 仍是后续候选。
+- GUI 自动 OPC（**已完成 2026-12-21，未发版**）：工具栏「自动 OPC…」对话框可选 `rule` / `model` / `inverse` 阶段、
+  迭代上限、`tol`、MRC 等，可载入 / 保存与 `opc --config` 同格式的 `opc.json`；后台线程调用
+  `kernel.opc.engine.correct()`，`OPCOptions.progress` 驱动进度并支持停止。结果能反解为碎片位移时写回 `deltas`
+  （`preview/fit.py::recover_deltas`，对称差校验），否则作为固定修正掩模（画布锁定碎片）；`sraf` 阶段写辅助层；
+  实验记录快照扩展记录掩模与辅助层，撤销 / 重做 / 对比可还原。
 - 停止支持 Python 3.10（**已完成 2026-12-21**）：3.10 的 CI / CLI 反复出问题，最低版本提高到 3.11；ruff / mypy
   目标升到 3.11，CI 矩阵改为 Python 3.11 / 3.13。
 - 工作区存盘：把实验记录、当前选择与视图布局存回工程文件。

@@ -219,6 +219,8 @@ class PreviewCanvas(QWidget):
             p.setPen(QPen(QColor(255, 176, 40), 1.4))
             p.drawPath(self._path(self._drawn(frame.mask)))
             self._paint_handles(p, eng, frame)
+        if self.show_mask and eng.fixed_mask is not None:
+            self._paint_label(p, QPointF(8.0, 28.0), tr("canvas.fixed"), QColor(255, 220, 150))
         if self.ghost:
             p.setPen(QPen(GHOST_COLOR, 1.2, Qt.PenStyle.DashDotLine))
             p.drawPath(self._path(self.ghost))
@@ -260,6 +262,8 @@ class PreviewCanvas(QWidget):
         p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
     def _paint_handles(self, p: QPainter, eng: PreviewEngine, frame: Frame) -> None:
+        if eng.fixed_mask is not None:
+            return                                   # a corrected mask that is not fragment shifts cannot be dragged
         seg = self.view.to_screen(fragment_segments(eng.fl, eng.deltas))
         epe, drawn = frame.epe, self._drawn_frags()
         for i, s in enumerate(seg):
@@ -275,7 +279,7 @@ class PreviewCanvas(QWidget):
 
     # ------------------------------------------------------------------ interaction
     def _pick(self, pos) -> int | None:
-        if self.engine is None:
+        if self.engine is None or self.engine.fixed_mask is not None:
             return None
         shown = np.flatnonzero(self._drawn_frags())
         if not len(shown):
@@ -362,6 +366,8 @@ class PreviewCanvas(QWidget):
         if self.selected is None:
             return
         eng = self.require_engine()
+        if eng.fixed_mask is not None:
+            return
         v = self.view
         a = v.to_world((0.0, 0.0))
         b = v.to_world((dx_px, dy_px))

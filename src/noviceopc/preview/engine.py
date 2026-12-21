@@ -57,6 +57,7 @@ class PreviewEngine:
         self._frag_opts = fragments or FragmentOptions()
         self.pm = ProcessModel(imager, resist, tone, pixel, margin)
         self.fl: FragmentedLayout = fragment_polygons(self.target, self._frag_opts)
+        self.fixed_mask: list[Polygon] | None = None      # corrected mask not expressible as fragment shifts
         self.grid: Grid = self.pm.grid_for(self._masked())
         # Annotated rather than inferred: numpy's stubs infer a fixed 1-D shape from np.zeros(n), and every expression
         # that reassigns this (np.clip in the GUI's auto step, np.zeros in set_target) then trips the type check.
@@ -70,8 +71,10 @@ class PreviewEngine:
         """Everything that becomes chrome: the target (fragmented, later) plus the assists (fixed).
 
         The field has to cover the assists too: they sit outside the target's bounding box by design, and a grid that
-        stopped at the target would simply not contain them."""
-        return list(self.fl.polys) + self.assists
+        stopped at the target would simply not contain them. A fixed mask replaces the fragmented target as the main
+        mask (used when an automatic correction is not a set of fragment shifts)."""
+        base = self.fixed_mask if self.fixed_mask is not None else list(self.fl.polys)
+        return list(base) + self.assists
 
     @property
     def imager(self) -> Imager:
@@ -95,6 +98,7 @@ class PreviewEngine:
         self.target = list(target)
         if assists is not None:
             self.assists = list(assists)
+        self.fixed_mask = None                 # a new target invalidates any corrected mask built for the old one
         self.fl = fragment_polygons(self.target, self._frag_opts)
         self.grid = self.pm.grid_for(self._masked())
         self.deltas = np.zeros(len(self.fl.frags))
@@ -105,6 +109,16 @@ class PreviewEngine:
         """Replace the assist bars. The target -- and every fragment shift the user has already made -- is untouched,
         so the history and the drag handles survive a change that only touches the mask around them."""
         self.assists = list(assists)
+        self.grid = self.pm.grid_for(self._masked())
+        self.invalidate()
+
+    def set_fixed_mask(self, mask: Sequence[Polygon] | None) -> None:
+        """Use `mask` as the main mask (or None to go back to the fragmented target and its shifts).
+
+        For automatic OPC results that are not a set of fragment shifts: rule serifs / hammerheads, inverse contours.
+        EPE is still measured against the target's fragments and the assist bars stay separate; the target and the
+        user's shifts are untouched, so clearing the mask goes straight back to them."""
+        self.fixed_mask = None if mask is None else list(mask)
         self.grid = self.pm.grid_for(self._masked())
         self.invalidate()
 
@@ -126,7 +140,8 @@ class PreviewEngine:
 
     def render(self) -> Frame:
         t0 = time.perf_counter()
-        mask = self.fl.build(self.deltas.tolist()) + self.assists
+        base = self.fixed_mask if self.fixed_mask is not None else self.fl.build(self.deltas.tolist())
+        mask = list(base) + self.assists
         block = self._changed_block(mask)
         fg, bg = _tone_transmissions(self.pm.tone)
         if self._t is None or block is None:
