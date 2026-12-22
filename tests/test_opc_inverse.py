@@ -1,0 +1,119 @@
+"""Inverse (pixel) OPC: adjoint gradient vs central differences, and a small patterned end-to-end run.
+
+The vendored `kernel/opc/inverse.py` docstring points at this file for the finite-difference check of its gradient. The
+forward model and gradient are exercised directly on a deliberately small grid (32 nm pixels, 90 x 160 nm target), for
+both tones and with the binarisation / TV regularisers switched on; then the stage is run end to end on a 90 x 300 nm
+rectangle through the engine, including the mask written to and read back from a GDS file.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from noviceopc.kernel.geometry import bbox_of, rectangle
+from noviceopc.kernel.opc.common import InverseOptions, OPCOptions, ProcessModel
+from noviceopc.kernel.opc.engine import correct
+from noviceopc.kernel.opc.inverse import InverseProblem
+from noviceopc.kernel.optics import Grid
+from noviceopc.kernel.resist import ConstantThreshold
+from noviceopc.process import case_by_key
+from noviceopc.process.layout_io import read_polygons, write_polygons
+
+FD_STEP = 1e-5
+
+
+def _small_problem(tone: str = "clear_field", extra: tuple = (), pixel: float = 32.0):
+    case = case_by_key("isolated_line")
+    base = case.recipe.process_model()
+    pm = ProcessModel(base.imager, ConstantThreshold(0.5), tone, base.pixel, base.margin)
+    target = [rectangle(-45.0, -80.0, 45.0, 80.0)]
+    grid = Grid.from_bbox(bbox_of(target), pixel, 240.0)
+    return InverseProblem(target, pm, InverseOptions(pixel=pixel), grid, list(extra))
+
+
+def _fd(prob: InverseProblem, theta: np.ndarray, iy: int, ix: int, gamma: float, tv: float) -> float:
+    plus = theta.copy()
+    minus = theta.copy()
+    plus[iy, ix] += FD_STEP
+    minus[iy, ix] -= FD_STEP
+    return (prob.cost_grad(plus, gamma, tv)[0] - prob.cost_grad(minus, gamma, tv)[0]) / (2.0 * FD_STEP)
+
+
+def test_inverse_gradient_matches_central_differences_for_both_tones_and_regularisers():
+    rng = np.random.default_rng(7)
+    for tone in ("clear_field", "dark_field"):
+        prob = _small_problem(tone=tone)
+        theta = rng.uniform(-0.7, 0.7, size=prob.grid.shape)
+        ny, nx = prob.grid.shape
+        picks = [(1, 1), (ny // 2, nx // 2), (ny - 2, nx - 3), (ny // 3, nx - 2)]
+        for gamma, tv in ((0.0, 0.0), (0.05, 0.0), (0.0, 0.4), (0.05, 0.4)):
+            J, grad, intensity, coverage = prob.cost_grad(theta, gamma, tv)
+            assert np.isfinite(J) and intensity.shape == prob.grid.shape
+            assert float(coverage.min()) >= 0.0 and float(coverage.max()) <= 1.0
+            assert grad.shape == theta.shape and np.all(np.isfinite(grad))
+            for iy, ix in picks:
+                fd = _fd(prob, theta, iy, ix, gamma, tv)
+                assert fd == pytest.approx(float(grad[iy, ix]), rel=1e-4, abs=1e-6), (tone, gamma, tv, iy, ix)
+
+
+def test_inverse_gradient_is_zero_where_a_fixed_assist_mask_is_on():
+    prob = _small_problem()
+    side = prob.grid.pixel
+    x0 = prob.grid.x0 + side
+    y0 = prob.grid.y0 + side
+    assist = rectangle(x0, y0, x0 + 2.0 * side, y0 + 2.0 * side)
+    prob = _small_problem(extra=(assist,))
+    fixed = prob.e >= 1.0 - 1e-9
+    assert int(fixed.sum()) >= 4
+
+    rng = np.random.default_rng(11)
+    theta = rng.uniform(-0.7, 0.7, size=prob.grid.shape)
+    _, imaging_only, _, _ = prob.cost_grad(theta, 0.0, 0.0)
+    assert np.all(imaging_only[fixed] == 0.0)          # the mask term ignores theta under a fixed assist
+
+    iy, ix = (int(v) for v in np.argwhere(fixed)[0])
+    assert abs(_fd(prob, theta, iy, ix, 0.0, 0.0)) < 1e-6
+
+    # With regularisers on, they act on the raw coverage m everywhere (including under the fixed assist), but the
+    # total cost is still differentiable: central differences must agree with the adjoint at both kinds of pixel.
+    _, grad, _, _ = prob.cost_grad(theta, 0.02, 0.2)
+    assert _fd(prob, theta, iy, ix, 0.02, 0.2) == pytest.approx(float(grad[iy, ix]), rel=1e-4, abs=1e-6)
+
+    free = np.argwhere((~fixed) & (np.abs(grad) > 1e-4))
+    assert len(free) > 0
+    iy, ix = (int(v) for v in free[len(free) // 2])
+    assert _fd(prob, theta, iy, ix, 0.02, 0.2) == pytest.approx(float(grad[iy, ix]), rel=1e-4, abs=1e-6)
+
+
+def test_inverse_stage_improves_a_small_pattern_end_to_end(tmp_path):
+    case = case_by_key("isolated_line")
+    target = [rectangle(-45.0, -150.0, 45.0, 150.0)]
+    model = case.recipe.model_for(target)
+    options = OPCOptions(stages=("inverse",))
+    options.inverse.pixel = 16.0
+    options.inverse.iterations = 12
+    calls: list[tuple[str, int, float, float]] = []
+    options.progress = lambda stage, it, rms, worst: calls.append((stage, it, rms, worst))
+
+    result = correct(target, model, options)
+
+    assert result.stage_used == "inverse"
+    assert result.polygons and all(p.area > 0.0 for p in result.polygons)
+    assert result.epe_before["n"] > 0 and result.epe_after["n"] == result.epe_before["n"]
+    assert result.epe_after["rms"] < result.epe_before["rms"]
+    assert result.epe_after["max"] < result.epe_before["max"]
+    assert result.mrc["ok"] is True
+    assert len(result.log) == 13
+    assert [record["iter"] for record in result.log] == list(range(13))
+    assert all(record["stage"] == "inverse" for record in result.log)
+    assert result.log[-1]["rms"] < result.log[0]["rms"]
+    assert [call[:2] for call in calls] == [("inverse", i) for i in range(13)]
+
+    mask = result.polygons + result.srafs
+    out = tmp_path / "inverse_mask.gds"
+    write_polygons(out, mask)
+    back = read_polygons(out)
+    assert len(back) == len(mask)
+    # GDS stores integer database units (1 nm here), so the areas match to the rounding of the outline.
+    assert sum(p.area for p in back) == pytest.approx(sum(p.area for p in mask), rel=1e-2)
+    assert sorted(p.key for p in back) == sorted(p.key for p in mask)
