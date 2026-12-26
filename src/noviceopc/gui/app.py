@@ -9,25 +9,14 @@ import argparse
 import sys
 from collections.abc import Sequence
 
-from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication
 
 from ..lessons import LESSONS
 from ..process import CASES
+from . import theme
 from .library import LibraryWindow
 from .mainwindow import MainWindow
 from .panels import DEFAULT_PANELS
-
-CJK_FONTS = ("Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "SimHei")
-
-
-def _apply_font(app: QApplication) -> None:
-    """Prefer a font that has Chinese glyphs, so the default language does not render as boxes."""
-    families = set(QFontDatabase.families())
-    for name in CJK_FONTS:
-        if name in families:
-            app.setFont(QFont(name, 9))
-            return
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -52,7 +41,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     case_key = args.case or CASES[0].key
     existing = QApplication.instance()
     app = existing if existing is not None and isinstance(existing, QApplication) else QApplication(sys.argv[:1])
-    _apply_font(app)
+    theme.apply(app)                                  # Fusion, the palette, the sheet and a CJK-capable font
     try:
         if free and panels is not None:
             # A free view that names its own panels is the old single-window mode, exactly as documented.

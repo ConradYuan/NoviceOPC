@@ -14,7 +14,6 @@ import time
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QComboBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -30,14 +29,13 @@ from ..lessons import Lesson, Progress, Verdict, evaluate, parse_action
 from ..preview import PreviewEngine
 from ..preview.engine import Frame
 from ..process import node_matching
-from .i18n import LANGUAGES, language, set_language, tr
+from . import theme
+from .i18n import language, set_language, tr
 from .mainwindow import MainWindow
 
 SETUP_VERBS = ("observe", "case", "node", "show")   # run when the step opens; the rest wait for the learner
 POLL_MS = 80                                # how often the rail asks the window whether it is done working
 WAIT_S = 25.0                               # how long a self-running step gets before its verdict is just reported
-OK_COLOR = "#1b7f3b"
-BAD_COLOR = "#b3261e"
 
 
 class WindowState:
@@ -86,6 +84,7 @@ class StepRail(QWidget):
 
     def __init__(self, lesson: Lesson, editor: MainWindow, start: int = 0, parent: QWidget | None = None):
         super().__init__(parent)
+        self.setObjectName("stepRail")
         self.lesson = lesson
         self.editor = editor
         self.index = min(max(start, 0), len(lesson.steps) - 1)
@@ -107,33 +106,40 @@ class StepRail(QWidget):
         self.editor.canvas.frameRendered.connect(self._on_frame)
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(9)
         self.lbl_counter = QLabel(self)
-        self.lbl_counter.setStyleSheet("color: #666;")
+        theme.set_role(self.lbl_counter, "muted")
         self.lbl_title = QLabel(self)
         self.lbl_title.setWordWrap(True)
-        self.lbl_title.setStyleSheet("font-weight: 600; font-size: 15px;")
+        theme.set_role(self.lbl_title, "title")
         self.list_steps = QListWidget(self)
-        self.list_steps.setMaximumHeight(150)
+        self.list_steps.setMaximumHeight(158)
         self.list_steps.setAlternatingRowColors(True)
         self.list_steps.currentRowChanged.connect(self._on_row)
         self.progress = QProgressBar(self)
         self.progress.setTextVisible(False)
-        self.progress.setMaximumHeight(6)
+        self.progress.setMaximumHeight(8)
         self.txt_body = QLabel(self)
         self.txt_body.setWordWrap(True)
         self.txt_body.setTextFormat(Qt.TextFormat.PlainText)
+        self.txt_body.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        theme.set_role(self.txt_body, "secondary")
         self.lbl_hint = QLabel(self)
         self.lbl_hint.setWordWrap(True)
-        self.lbl_hint.setStyleSheet("color: #8a5a00;")
+        theme.set_role(self.lbl_hint, "hint")
         self.lbl_verdict = QLabel(self)
         self.lbl_verdict.setWordWrap(True)
         self.btn_run = QPushButton(self)
         self.btn_check = QPushButton(self)
+        theme.set_role(self.btn_check, "primary")
         self.btn_skip = QPushButton(self)
+        theme.set_role(self.btn_skip, "ghost")
         self.row_nav = QHBoxLayout()
+        self.row_nav.setSpacing(8)
         self.btn_prev = QPushButton(self)
         self.btn_next = QPushButton(self)
+        theme.set_role(self.btn_next, "primary")
         self.btn_run.clicked.connect(self.run_action)
         self.btn_check.clicked.connect(self.check)
         self.btn_skip.clicked.connect(self.skip)
@@ -146,12 +152,15 @@ class StepRail(QWidget):
         lay.addWidget(self.lbl_title)
         lay.addWidget(self.list_steps)
         lay.addWidget(self.progress)
-        lay.addWidget(self.txt_body, 1)
+        # The step's text, its verdict and the buttons that act on it stay one block; the slack of a tall window pools
+        # above the navigation pair, which then sits at the bottom like a footer instead of floating mid-column.
+        lay.addWidget(self.txt_body)
         lay.addWidget(self.lbl_hint)
         lay.addWidget(self.lbl_verdict)
         lay.addWidget(self.btn_run)
-        lay.addLayout(self.row_nav)
         lay.addWidget(self.btn_check)
+        lay.addStretch(1)
+        lay.addLayout(self.row_nav)
         lay.addWidget(self.btn_skip)
 
     # ------------------------------------------------------------------ reading the window
@@ -243,7 +252,7 @@ class StepRail(QWidget):
             self.editor.do_step(action)
         except ValueError as exc:                # a broken action in a lesson is a catalogue bug, said out loud
             self.lbl_verdict.setText(str(exc))
-            self.lbl_verdict.setStyleSheet(f"color: {BAD_COLOR};")
+            theme.set_role(self.lbl_verdict, "bad")
             return
         self._watching = True
         self._deadline = time.monotonic() + WAIT_S
@@ -289,11 +298,11 @@ class StepRail(QWidget):
     def _set_verdict(self, verdict: Verdict | None) -> None:
         if verdict is None:
             self.lbl_verdict.setText("")
-            self.lbl_verdict.setStyleSheet("")
+            theme.set_role(self.lbl_verdict, "")
             return
         key = "rail.pass" if verdict.ok else "rail.fail"
         self.lbl_verdict.setText(tr(key).format(detail=verdict.detail))
-        self.lbl_verdict.setStyleSheet(f"color: {OK_COLOR if verdict.ok else BAD_COLOR};")
+        theme.set_role(self.lbl_verdict, "ok" if verdict.ok else "bad")
 
     def _hint(self) -> str:
         step = self.lesson.steps[self.index]
@@ -309,8 +318,18 @@ class StepRail(QWidget):
         self.list_steps.clear()
         for i, step in enumerate(self.lesson.steps):
             verdict = self.results[i]
-            mark = "✔" if verdict is not None and verdict.ok else "⤼" if i in self.skipped else "○"
+            # Filled dot for a passed step, hollow for a pending one, a dash for a skipped one. Only glyphs the UI font
+            # actually carries: "✔"/"⤼" fall back to tofu boxes under Microsoft YaHei, so a tick is drawn as a dot.
+            mark = "●" if verdict is not None and verdict.ok else "–" if i in self.skipped else "○"
             self.list_steps.addItem(QListWidgetItem(f"{mark}  {i + 1}. {step.title[language()]}"))
+        rows = self.list_steps.count() or 1
+        row_h = self.list_steps.sizeHintForRow(0) or 24
+        height = min(rows, 6) * row_h + 2 * self.list_steps.frameWidth() + 12     # hug the steps, never cut one in half
+        self.list_steps.setMinimumHeight(height)
+        self.list_steps.setMaximumHeight(height)
+        # A list sized to its content still grows a one-pixel scrollbar through rounding; only ask for one past six.
+        self.list_steps.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded if rows > 6 else Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list_steps.setCurrentRow(self.index)
         self._updating = False
 
@@ -355,36 +374,45 @@ class LessonPage(QWidget):
         self.lesson = lesson
         self.progress = progress
         self.editor = MainWindow(lesson.case, lang, lesson.all_panels, node=lesson.node)
+        # A lesson is a guided flow, not a workbench: the toolbar keeps every action the menus hold, and dropping the
+        # menu row leaves one header instead of three stacked bars above the canvas.
+        self.editor.menuBar().setVisible(False)
         self.rail = StepRail(lesson, self.editor, start, self)
         self.rail.stepDone.connect(self._on_step_done)
         self.rail.finished.connect(self._on_finished)
 
-        header = QHBoxLayout()
+        header_host = QWidget(self)
+        header_host.setObjectName("pageHeader")
+        header = QHBoxLayout(header_host)
+        header.setContentsMargins(10, 6, 12, 6)
+        header.setSpacing(8)
         self.btn_back = QPushButton(self)
+        theme.set_role(self.btn_back, "ghost")
         self.btn_back.clicked.connect(self.closed.emit)
         self.lbl_title = QLabel(self)
-        self.lbl_title.setStyleSheet("font-weight: 600;")
-        self.cmb_language = QComboBox(self)
-        for name in LANGUAGES:
-            self.cmb_language.addItem(name, name)
-        self.cmb_language.setCurrentIndex(LANGUAGES.index(language()))
+        theme.set_role(self.lbl_title, "title")
+        # The language picker is the editor's, moved up here with 质量 by `move_settings_to`: one control, so a lesson
+        # cannot show two different answers to "which language is this in".
+        self.cmb_language = self.editor.cmb_language
         self.cmb_language.currentIndexChanged.connect(self._on_language)
         header.addWidget(self.btn_back)
         header.addWidget(self.lbl_title)
         header.addStretch(1)
-        header.addWidget(self.cmb_language)
+        self.editor.move_settings_to(header)         # 质量/语言 belong beside the page title, not in a cramped toolbar
 
         split = QSplitter(Qt.Orientation.Horizontal, self)
         split.addWidget(self.editor)
         split.addWidget(self.rail)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 0)
-        split.setSizes([1000, 360])
+        split.setSizes([1000, 380])
         split.setChildrenCollapsible(False)
+        split.setHandleWidth(10)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addLayout(header)
+        lay.setSpacing(0)
+        lay.addWidget(header_host)
         lay.addWidget(split, 1)
         self.retranslate()
         self.rail.enter(start)

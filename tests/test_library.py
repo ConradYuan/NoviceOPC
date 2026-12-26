@@ -151,7 +151,7 @@ def test_skipping_a_step_opens_the_next_one(shell):
         rail.skip()
         assert rail.index == 2 and rail.skipped == {1}
         assert not rail.next_enabled()                       # the step just opened is the learner's to do
-        assert "⤼" in rail.list_steps.item(1).text()         # and the list keeps the record
+        assert "–" in rail.list_steps.item(1).text()         # and the list keeps the record
         rail.enter(len(rail.lesson.steps) - 1)
         rail.skip()                                          # skipping the last step does not finish the lesson
         assert not shell.progress.is_complete("threshold_cd")

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
     QFileDialog,
+    QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -50,7 +51,7 @@ from ..process import (
 from ..process.layout_io import read_polygons, write_polygons
 from .canvas import PreviewCanvas
 from .history import AssistState, History, Snapshot
-from .i18n import LANGUAGES, language, set_language, tr
+from .i18n import LANGUAGE_LABELS, LANGUAGES, language, set_language, tr
 from .loader import Task, submit
 from .opc_dialog import AutoOpcDialog
 from .panels import BOTTOM, PANELS, PanelSpec
@@ -220,6 +221,7 @@ class MainWindow(QMainWindow):
         bar = QToolBar(self)
         bar.setMovable(False)
         self.addToolBar(bar)
+        self._bar = bar
         bar.addAction(self.act_open)
         bar.addAction(self.act_save)
         bar.addAction(self.act_export)
@@ -232,10 +234,16 @@ class MainWindow(QMainWindow):
         bar.addAction(self.act_auto)
         bar.addAction(self.act_opc)
         bar.addAction(self.act_fit)
-        bar.addSeparator()
-        self.lbl_quality = QLabel(self)
-        bar.addWidget(self.lbl_quality)
-        self.cmb_quality = QComboBox(self)
+        self._settings_sep = bar.addSeparator()
+        # 质量 and 语言 in one strip: a page that embeds this window moves the whole pair into its own header
+        # (:meth:`move_settings_to`) instead of leaving it in a toolbar that is too narrow to hold it.
+        self.settings_strip = QWidget(self)
+        strip = QHBoxLayout(self.settings_strip)
+        strip.setContentsMargins(0, 0, 0, 0)
+        strip.setSpacing(4)
+        self.lbl_quality = QLabel(self.settings_strip)
+        strip.addWidget(self.lbl_quality)
+        self.cmb_quality = QComboBox(self.settings_strip)
         # Size to the widest item, not to the first one shown: the default policy sized the box for "draft" and then
         # clipped "standard" to "Stanc" once the items were translated.
         self.cmb_quality.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
@@ -243,15 +251,16 @@ class MainWindow(QMainWindow):
             self.cmb_quality.addItem(name, name)
         self.cmb_quality.setCurrentIndex(list(TIERS).index("standard"))
         self.cmb_quality.currentIndexChanged.connect(self._on_quality)
-        bar.addWidget(self.cmb_quality)
-        self.lbl_language = QLabel(self)
-        bar.addWidget(self.lbl_language)
-        self.cmb_language = QComboBox(self)
+        strip.addWidget(self.cmb_quality)
+        self.lbl_language = QLabel(self.settings_strip)
+        strip.addWidget(self.lbl_language)
+        self.cmb_language = QComboBox(self.settings_strip)
         for lang in LANGUAGES:
-            self.cmb_language.addItem(lang, lang)
+            self.cmb_language.addItem(LANGUAGE_LABELS[lang], lang)
         self.cmb_language.setCurrentIndex(LANGUAGES.index(language()))
         self.cmb_language.currentIndexChanged.connect(self._on_language)
-        bar.addWidget(self.cmb_language)
+        strip.addWidget(self.cmb_language)
+        self._settings_action = bar.addWidget(self.settings_strip)
 
         m_file = self.menuBar().addMenu("")
         m_file.addAction(self.act_open)
@@ -271,6 +280,17 @@ class MainWindow(QMainWindow):
         m_help = self.menuBar().addMenu("")
         m_help.addAction(self.act_about)
         self._menus = [m_file, m_edit, m_view, m_help]
+
+    def move_settings_to(self, layout: QHBoxLayout) -> None:
+        """Put the 质量/语言 pair in a host layout, out of a toolbar that is too narrow for it.
+
+        A lesson page's toolbar gets half a window (the rail takes the rest), and an overflowing toolbar hides its tail
+        behind a » button -- which buried exactly these two controls. The page hands them to its header instead."""
+        self._bar.removeAction(self._settings_action)
+        self._bar.removeAction(self._settings_sep)
+        self.settings_strip.setParent(None)
+        layout.addWidget(self.settings_strip)
+        self.settings_strip.show()          # a reparented widget starts hidden; the host layout will not show it
 
     def _build_dock(self) -> None:
         """Build the registered panels this view asked for and put each where its spec says. Nothing here names a panel.
@@ -341,6 +361,13 @@ class MainWindow(QMainWindow):
                          (self.act_auto, "action.auto"), (self.act_opc, "action.opc"), (self.act_undo, "hist.undo"),
                          (self.act_redo, "hist.redo")]:
             act.setText(tr(key))
+        # The toolbar shows the short form and keeps the full phrase as its tooltip: three file actions spelled out
+        # ("保存掩模为 GDS…") do not fit beside the tools once a lesson docks its rail next to this window.
+        for act, full, short in [(self.act_open, "action.open_gds", "action.open_short"),
+                                 (self.act_save, "action.save_mask", "action.save_short"),
+                                 (self.act_export, "action.export_view", "action.export_short")]:
+            act.setIconText(tr(short))
+            act.setToolTip(tr(full))
         self.lbl_quality.setText(tr("label.quality"))
         self.lbl_language.setText(tr("label.language"))
         for i, name in enumerate(TIERS):

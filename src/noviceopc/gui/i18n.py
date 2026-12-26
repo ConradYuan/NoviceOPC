@@ -10,6 +10,9 @@ ZH: dict[str, str] = {
     "action.open_gds": "打开 GDS…",
     "action.save_mask": "保存掩模为 GDS…",
     "action.export_view": "导出视图为 PNG…",
+    "action.open_short": "打开",          # the toolbar button; the menu keeps the full phrase
+    "action.save_short": "保存",
+    "action.export_short": "导出",
     "action.quit": "退出",
     "action.fit": "适应窗口",
     "action.about": "关于",
@@ -171,7 +174,7 @@ ZH: dict[str, str] = {
     "lib.free": "自由实验 →",
     "lib.free_title": "自由实验：全部面板",
     "lib.meta": "{level} · {minutes} 分钟 · {steps} 步",
-    "lib.done": "✔ 已走完",
+    "lib.done": "已走完",
     "lib.not_started": "未开始",
     "lib.progress": "已完成 {done} / {total} 门课",
     "lib.level.intro": "入门",
@@ -319,6 +322,9 @@ EN: dict[str, str] = {
     "action.open_gds": "Open GDS…",
     "action.save_mask": "Save mask as GDS…",
     "action.export_view": "Export view as PNG…",
+    "action.open_short": "Open",
+    "action.save_short": "Save",
+    "action.export_short": "Export",
     "action.quit": "Quit",
     "action.fit": "Fit to window",
     "action.about": "About",
@@ -496,7 +502,7 @@ EN: dict[str, str] = {
     "lib.free": "Free lab →",
     "lib.free_title": "Free lab: every panel",
     "lib.meta": "{level} · {minutes} min · {steps} steps",
-    "lib.done": "✔ finished",
+    "lib.done": "finished",
     "lib.not_started": "not started",
     "lib.progress": "{done} of {total} lessons finished",
     "lib.level.intro": "intro",
@@ -643,6 +649,8 @@ EN: dict[str, str] = {
 
 STRINGS: dict[str, dict[str, str]] = {"zh": ZH, "en": EN}
 LANGUAGES = ("zh", "en")
+# What the language picker shows: a learner reads "中文", not the code the file stores.
+LANGUAGE_LABELS = {"zh": "中文", "en": "English"}
 _lang = "zh"
 
 

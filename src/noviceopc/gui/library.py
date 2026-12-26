@@ -29,21 +29,10 @@ from PySide6.QtWidgets import (
 
 from ..lessons import LESSONS, LIBRARY, Lesson, Progress, lesson_by_key
 from ..lessons.progress import load, save
-from .i18n import LANGUAGES, language, set_language, tr
+from . import theme
+from .i18n import LANGUAGE_LABELS, LANGUAGES, language, set_language, tr
 from .lessonview import LessonPage
 from .mainwindow import MainWindow
-
-CARD_QSS = """
-QFrame#lessonCard { background: #ffffff; border: 1px solid #d8dde3; border-radius: 10px; }
-QFrame#lessonCard:hover { border: 2px solid #3b7ddd; }
-QLabel#cardTitle { font-size: 15px; font-weight: 600; }
-QLabel#cardSummary { color: #555; }
-QLabel#cardMeta { color: #777; }
-QLabel#wallTitle { font-size: 22px; font-weight: 700; }
-QLabel#wallSub { color: #555; }
-QLabel#shelfTitle { font-size: 16px; font-weight: 600; }
-QLabel#shelfSub { color: #666; }
-"""
 
 
 class LessonCard(QFrame):
@@ -57,17 +46,18 @@ class LessonCard(QFrame):
         self.setObjectName("lessonCard")
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMinimumHeight(150)
+        self.setMinimumHeight(132)          # the height the content alone asks for: no empty band under the summary
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(8)
         self.lbl_title = QLabel(lesson.title[language()], self)
-        self.lbl_title.setObjectName("cardTitle")
+        theme.set_role(self.lbl_title, "title")
         self.lbl_title.setWordWrap(True)
         self.lbl_summary = QLabel(lesson.summary[language()], self)
-        self.lbl_summary.setObjectName("cardSummary")
+        theme.set_role(self.lbl_summary, "secondary")
         self.lbl_summary.setWordWrap(True)
         self.lbl_meta = QLabel(self)
-        self.lbl_meta.setObjectName("cardMeta")
+        theme.set_role(self.lbl_meta, "muted")
         self.state = QLabel(self)
         lay.addWidget(self.lbl_title)
         lay.addWidget(self.lbl_summary, 1)
@@ -86,7 +76,7 @@ class LessonCard(QFrame):
         self.lbl_meta.setText(tr("lib.meta").format(level=tr(f"lib.level.{self.lesson.level}"),
                                                    minutes=self.lesson.minutes, steps=len(self.lesson.steps)))
         self.state.setText(tr("lib.done") if self.done else tr("lib.not_started"))
-        self.state.setStyleSheet("color: #1b7f3b;" if self.done else "color: #999;")
+        theme.set_role(self.state, "done" if self.done else "todo")
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -104,26 +94,28 @@ class CardWall(QWidget):
 
     def __init__(self, progress: Progress, parent: QWidget | None = None):
         super().__init__(parent)
+        self.setObjectName("cardWall")
         self.progress = progress
         self.cards: dict[str, LessonCard] = {}
-        self.setStyleSheet(CARD_QSS)
 
         self.lbl_title = QLabel(self)
-        self.lbl_title.setObjectName("wallTitle")
+        theme.set_role(self.lbl_title, "wallTitle")
         self.lbl_sub = QLabel(self)
-        self.lbl_sub.setObjectName("wallSub")
+        theme.set_role(self.lbl_sub, "subtitle")
         self.lbl_sub.setWordWrap(True)
         self.cmb_language = QComboBox(self)
         for name in LANGUAGES:
-            self.cmb_language.addItem(name, name)
+            self.cmb_language.addItem(LANGUAGE_LABELS[name], name)
         self.cmb_language.setCurrentIndex(LANGUAGES.index(language()))
         self.cmb_language.currentIndexChanged.connect(
             lambda i: self.languageChosen.emit(str(self.cmb_language.itemData(i))))
         self.btn_free = QPushButton(self)
+        theme.set_role(self.btn_free, "primary")
         self.btn_free.clicked.connect(self.freeRequested.emit)
 
         header = QHBoxLayout()
         head_col = QVBoxLayout()
+        head_col.setSpacing(4)
         head_col.addWidget(self.lbl_title)
         head_col.addWidget(self.lbl_sub)
         header.addLayout(head_col, 1)
@@ -131,16 +123,20 @@ class CardWall(QWidget):
         header.addWidget(self.btn_free, 0, Qt.AlignmentFlag.AlignTop)
 
         body = QWidget(self)
+        body.setObjectName("cardWallBody")
         self.body_lay = QVBoxLayout(body)
-        self.body_lay.setContentsMargins(2, 2, 12, 2)
+        self.body_lay.setContentsMargins(2, 6, 12, 2)
+        self.body_lay.setSpacing(6)
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(body)
 
         self.lbl_progress = QLabel(self)
+        theme.set_role(self.lbl_progress, "muted")
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(26, 20, 26, 16)
+        lay.setContentsMargins(28, 24, 28, 18)
+        lay.setSpacing(10)
         lay.addLayout(header)
         lay.addWidget(scroll, 1)
         lay.addWidget(self.lbl_progress)
@@ -156,16 +152,17 @@ class CardWall(QWidget):
         self.cards.clear()
         for shelf in LIBRARY:
             lbl = QLabel(shelf.title[language()], self)
-            lbl.setObjectName("shelfTitle")
+            theme.set_role(lbl, "shelfTitle")
             sub = QLabel(shelf.summary[language()], self)
-            sub.setObjectName("shelfSub")
+            theme.set_role(sub, "subtitle")
             sub.setWordWrap(True)
+            self.body_lay.addSpacing(10)
             self.body_lay.addWidget(lbl)
             self.body_lay.addWidget(sub)
             grid_host = QWidget(self)
             grid = QGridLayout(grid_host)
-            grid.setContentsMargins(0, 6, 0, 14)
-            grid.setSpacing(12)
+            grid.setContentsMargins(0, 10, 0, 8)
+            grid.setSpacing(14)
             cols = min(3, len(shelf.lessons))         # a two-lesson shelf fills the width instead of leaving a hole
             for i, lesson in enumerate(shelf.lessons):
                 card = LessonCard(lesson, self.progress.is_complete(lesson.key), grid_host)
@@ -199,17 +196,24 @@ class FreePage(QWidget):
     def __init__(self, case_key: str, lang: str, parent: QWidget | None = None):
         super().__init__(parent)
         self.editor = MainWindow(case_key, lang)
-        header = QHBoxLayout()
         self.btn_back = QPushButton(self)
+        theme.set_role(self.btn_back, "ghost")
         self.btn_back.clicked.connect(self.closed.emit)
         self.lbl_title = QLabel(self)
-        self.lbl_title.setStyleSheet("font-weight: 600;")
+        theme.set_role(self.lbl_title, "title")
+        header_host = QWidget(self)
+        header_host.setObjectName("pageHeader")
+        header = QHBoxLayout(header_host)
+        header.setContentsMargins(10, 6, 10, 6)
+        header.setSpacing(8)
         header.addWidget(self.btn_back)
         header.addWidget(self.lbl_title)
         header.addStretch(1)
+        self.editor.move_settings_to(header)        # the free lab carries the same pair in the same place
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addLayout(header)
+        lay.setSpacing(0)
+        lay.addWidget(header_host)
         lay.addWidget(self.editor, 1)
         self.retranslate()
 

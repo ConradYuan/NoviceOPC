@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from ...preview import PreviewEngine, Profile, cut_width, edge_profile, fragment_layers
 from ...preview.engine import Frame
+from .. import theme
 from ..colors import EPE_OK_NM, epe_color
 from ..i18n import tr
 
@@ -262,7 +263,7 @@ class InspectorPanel(QWidget):
         self._html = ""
 
         self.lbl_title = QLabel(self)
-        self.lbl_title.setStyleSheet("font-weight: 600;")
+        theme.set_role(self.lbl_title, "title")
         # One text view instead of stacked labels: it wraps, it never clips, and on a very short dock it scrolls
         # instead of eating the sentence that explains the number. The terms live in the text as links, so they cost
         # no row of their own.

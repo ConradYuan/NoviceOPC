@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from .. import theme
 from ..content import STEPS
 from ..i18n import language, tr
 
@@ -17,24 +18,37 @@ class GuidePanel(QWidget):
         super().__init__(parent)
         self.index = 0
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(10)
         self.lbl_step = QLabel(self)
-        self.lbl_step.setStyleSheet("font-weight: 600;")
+        theme.set_role(self.lbl_step, "title")
         # A wrapped label rather than a text view: a step is three sentences, and a view that fills the tab showed
         # them in a box four times their height. Plain text on purpose -- the bodies are sentences, not markup.
         self.txt_body = QLabel(self)
         self.txt_body.setWordWrap(True)
         self.txt_body.setTextFormat(Qt.TextFormat.PlainText)
+        theme.set_role(self.txt_body, "secondary")
         self.btn_do = QPushButton(self)
+        theme.set_role(self.btn_do, "primary")
         self.btn_prev = QPushButton(self)
         self.btn_next = QPushButton(self)
         self.btn_do.clicked.connect(lambda: self.actionRequested.emit(STEPS[self.index].kind))
         self.btn_prev.clicked.connect(lambda: self.goto(self.index - 1))
         self.btn_next.clicked.connect(lambda: self.goto(self.index + 1))
+        do_row = QHBoxLayout()
+        do_row.setSpacing(8)
+        do_row.addWidget(self.btn_do)
+        do_row.addStretch(1)       # the button hugs its text instead of spanning the whole tab
         lay.addWidget(self.lbl_step)
         lay.addWidget(self.txt_body)
-        lay.addWidget(self.btn_do)
-        lay.addWidget(self.btn_prev)
-        lay.addWidget(self.btn_next)
+        lay.addLayout(do_row)
+        nav = QHBoxLayout()
+        nav.setSpacing(8)
+        nav.addWidget(self.btn_prev)
+        nav.addWidget(self.btn_next)
+        nav.addStretch(1)
+
+        lay.addLayout(nav)
         lay.addStretch(1)          # the buttons sit under the text; the rest of the tab is simply empty
 
     def goto(self, index: int) -> None:
