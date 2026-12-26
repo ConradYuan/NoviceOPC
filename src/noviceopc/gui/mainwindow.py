@@ -65,6 +65,7 @@ from .panels.params import ParamsPanel
 from .panels.sraf import SrafPanel
 from .panels.window import WindowPanel
 from .session import Prepared, Session
+from .widgets import ElidedLabel
 
 Layer = tuple[int, int]
 MAX_GRID_PIXELS = 250_000   # refuse layouts that would make the preview unusable
@@ -104,7 +105,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         set_language(lang)
         self.panel_keys = panel_keys(panels)       # what this window builds, in registry order
-        self._pending_node = node                  # applied once the case is on screen: a lesson may pin a scanner
+        # A lesson may pin a scanner: every case it loads comes back on that node, exactly as the headless runner
+        # rebuilds a loaded case with `lesson.node`. None keeps whatever each case ships with.
+        self._lesson_node = node
         self.case: Case | None = None
         self.polygons: dict[Layer, list[Polygon]] = {}     # every layer of the file, simulated or not
         self.visible: set[Layer] = set()
@@ -316,8 +319,7 @@ class MainWindow(QMainWindow):
                 self._tab_specs.append(spec)
                 self.tabs.addTab(panel, "")
         if self._tab_specs:
-            self.docks["side"] = self._dock(self.tabs, Qt.DockWidgetArea.RightDockWidgetArea)
-            self.docks["side"].setWindowTitle(tr("dock.side"))
+            self.docks["side"] = self._dock(self.tabs, Qt.DockWidgetArea.RightDockWidgetArea)   # titled by retranslate
         for dock in self.docks.values():                 # every dock can be hidden and brought back from the View menu
             self._menus[2].addAction(dock.toggleViewAction())
         if "inspector" in self.docks:
@@ -338,7 +340,8 @@ class MainWindow(QMainWindow):
         self.lbl_frame = QLabel(self)
         self.lbl_epe = QLabel(self)
         self.lbl_selected = QLabel(self)
-        self.lbl_hint = QLabel(self)
+        self.lbl_hint = ElidedLabel("", self)
+        self.lbl_hint.setContentsMargins(12, 0, 0, 0)     # a gap, so it does not read as part of the last count
         self.progress = QProgressBar(self)
         self.progress.setRange(0, 0)                 # indeterminate: the anchor simulation reports no progress
         self.progress.setMaximumWidth(180)
@@ -361,11 +364,15 @@ class MainWindow(QMainWindow):
                          (self.act_auto, "action.auto"), (self.act_opc, "action.opc"), (self.act_undo, "hist.undo"),
                          (self.act_redo, "hist.redo")]:
             act.setText(tr(key))
-        # The toolbar shows the short form and keeps the full phrase as its tooltip: three file actions spelled out
-        # ("保存掩模为 GDS…") do not fit beside the tools once a lesson docks its rail next to this window.
+        # The toolbar shows the short form and keeps the full phrase as its tooltip: spelled out ("保存掩模为 GDS…",
+        # "Auto-correct one step") they do not fit beside the tools once a lesson docks its rail next to this window,
+        # and the overflow chevron would hide Auto OPC. The menu still shows the full phrase, from setText above.
         for act, full, short in [(self.act_open, "action.open_gds", "action.open_short"),
                                  (self.act_save, "action.save_mask", "action.save_short"),
-                                 (self.act_export, "action.export_view", "action.export_short")]:
+                                 (self.act_export, "action.export_view", "action.export_short"),
+                                 (self.act_reset, "action.reset", "action.reset_short"),
+                                 (self.act_auto, "action.auto", "action.auto_short"),
+                                 (self.act_fit, "action.fit", "action.fit_short")]:
             act.setIconText(tr(short))
             act.setToolTip(tr(full))
         self.lbl_quality.setText(tr("label.quality"))
@@ -374,9 +381,8 @@ class MainWindow(QMainWindow):
             self.cmb_quality.setItemText(i, tr(f"quality.{name}"))
         for i, spec in enumerate(self._tab_specs):
             self.tabs.setTabText(i, tr(spec.title))
-        for key, dock in self.docks.items():
-            if key != "side":
-                dock.setWindowTitle(tr(self._spec(key).title))
+        for key, dock in self.docks.items():              # the side dock holds several panels: it keeps one name
+            dock.setWindowTitle(tr("dock.side") if key == "side" else tr(self._spec(key).title))
         self.lbl_hint.setText(tr("status.hint"))
         for panel in self.panels.values():
             panel.retranslate()
@@ -457,9 +463,8 @@ class MainWindow(QMainWindow):
         self._sync_window()
         self.canvas.render_now()
         self._reset_history(prepared.case.title[language()] if prepared.case is not None else tr("hist.start"))
-        if prepared.case is not None and self._pending_node is not None:
-            pending, self._pending_node = self._pending_node, None
-            self.apply_node(node_by_key(pending))       # a lesson that pins a scanner asks once, here
+        if prepared.case is not None and self._lesson_node is not None:
+            self.apply_node(node_by_key(self._lesson_node))   # a lesson that pins a scanner gets it back on every load
         if prepared.case is not None:
             self.session.prewarm([c.recipe for c in CASES])
 
@@ -906,7 +911,7 @@ class MainWindow(QMainWindow):
         elif verb == "node" and arg:
             self.apply_node(node_by_key(arg))
         elif verb == "threshold" and arg:
-            self.nudge_threshold(float(arg))
+            self.apply_threshold(arg)
         elif verb == "drag" and arg:
             self.drag_worst(arg)
         elif verb == "auto":
@@ -936,15 +941,23 @@ class MainWindow(QMainWindow):
         """The threshold the optics on screen anchor at: what a lesson's `threshold:raised` is measured against."""
         return float(self._recipe().threshold())
 
-    def nudge_threshold(self, delta: float) -> None:
-        """Move the resist threshold by `delta`, through the form when it exists so the readout follows."""
+    def apply_threshold(self, arg: str) -> None:
+        """A lesson's `threshold:` argument: `+0.03` moves the threshold, `0.31` sets it -- the runner's grammar.
+
+        The form keeps the rounded readout and the engine keeps the exact number, the way `reanchor` splits the two.
+        No history step: the history holds masks (see :class:`~noviceopc.gui.history.Snapshot`), and a threshold does
+        not move one."""
+        value = float(arg)
+        target = self.threshold() + value if arg[0] in "+-" else value
         if "params" in self.panels:
-            self.params.set_threshold(self.params.threshold() + delta)
-            return
-        eng = self._eng()
-        eng.set_resist(ConstantThreshold(self.threshold() + delta))
+            self.params.set_threshold(target)                    # the readout follows, and its signal applies it
+        self._eng().set_resist(ConstantThreshold(target))
+        self._sync_window()
         self.canvas.request_render()
-        self.commit(tr("hist.threshold"))
+
+    def nudge_threshold(self, delta: float) -> None:
+        """Move the resist threshold by `delta` (the guide's older name for `apply_threshold`)."""
+        self.apply_threshold(f"{delta:+g}")
 
     def drag_worst(self, arg: str) -> None:
         """Push the fragment with the largest |EPE| by `arg`'s nm, in the direction that cancels its error."""
@@ -1174,7 +1187,6 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ status
     def _on_frame(self, frame) -> None:
-        self.lbl_frame.setText(tr("status.frame").format(ms=frame.seconds * 1e3))
         self._update_status()
         if "inspector" in self.panels:
             self.inspector.set_context(self.canvas.engine, frame, self.canvas.selected)
@@ -1185,12 +1197,17 @@ class MainWindow(QMainWindow):
             self.inspector.set_context(self.canvas.engine, self.canvas.frame, self.canvas.selected)
 
     def _update_status(self) -> None:
+        """Every read-out in the status bar, from the engine and the frame on screen.
+
+        One place, so a language switch reaches all of them: the frame time used to be written only when a frame
+        arrived, and stayed in the old language until the next render."""
         eng, frame = self.canvas.engine, self.canvas.frame
         if eng is None:
             return
         self.lbl_grid.setText(tr("status.grid").format(nx=eng.grid.nx, ny=eng.grid.ny, pixel=eng.grid.pixel))
         if frame is None:
             return
+        self.lbl_frame.setText(tr("status.frame").format(ms=frame.seconds * 1e3))
         rms = float(np.sqrt(np.mean(frame.epe ** 2))) if len(frame.epe) else 0.0
         mx = float(np.abs(frame.epe).max()) if len(frame.epe) else 0.0
         self.lbl_epe.setText(tr("status.epe").format(rms=rms, max=mx))

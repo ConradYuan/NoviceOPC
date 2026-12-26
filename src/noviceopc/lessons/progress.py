@@ -64,7 +64,9 @@ class Progress:
         steps = data.get("steps")
         if isinstance(steps, dict):
             for key, value in steps.items():
-                if isinstance(value, int) and value >= 1:
+                # JSON has no int/bool distinction to Python's isinstance: `true` is an int 1, and would resume a
+                # lesson at step 1 for no reason.
+                if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
                     progress.steps[str(key)] = value
         return progress
 

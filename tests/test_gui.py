@@ -143,9 +143,13 @@ def test_guide_actions_run(win):
 
 def test_language_switch_retranslates(win):
     assert win.act_edit.text() == "拖边"
+    assert win.act_auto.text() == "自动修正一步" and win.act_auto.iconText() == "自动一步"   # menu keeps the phrase
+    assert win.lbl_frame.text().startswith("帧 ")
     win.cmb_language.setCurrentIndex(1)
     assert win.act_edit.text() == "Drag edges"
     assert "interactive" in win.windowTitle()
+    assert win.act_auto.iconText() == "Auto step"                    # the toolbar's short name, so Auto OPC still fits
+    assert win.lbl_frame.text().startswith("frame ")                 # a read-out no new frame writes follows too
 
 
 def test_switching_case_announces_the_load_and_then_shows_it(win):
@@ -1212,6 +1216,52 @@ def test_an_unknown_panel_key_is_refused(app):
 
     with pytest.raises(ValueError):
         MainWindow("isolated_line", "zh", ("nope",))
+
+
+def test_a_lesson_that_pins_a_node_keeps_it_across_a_case_step(app):
+    """`case:` reloads a layout; a lesson that pinned a scanner has to come back on that scanner, as the runner does."""
+    from noviceopc.gui.mainwindow import MainWindow
+    from noviceopc.process import node_by_key, node_matching
+
+    w = MainWindow("isolated_line", "zh", (), node="node_22")
+    _settle(w)
+    try:
+        assert node_matching(w.canvas.require_engine().imager) is node_by_key("node_22")
+        w.do_step("case:isolated_line")
+        _settle(w)
+        assert node_matching(w.canvas.require_engine().imager) is node_by_key("node_22")
+    finally:
+        _settle(w)
+        w.close()
+
+
+def test_a_threshold_action_moves_or_sets_the_threshold(win):
+    """`threshold:+0.03` moves it and `threshold:0.31` sets it -- the runner's grammar, with no mask correction."""
+    start = win.threshold()
+    before = len(win.history)
+    win.do_step("threshold:+0.03")
+    assert win.threshold() == pytest.approx(start + 0.03, abs=1e-6)      # the engine keeps the exact number
+    assert win.params.threshold() == pytest.approx(start + 0.03, abs=1e-3)   # the form shows the rounded readout
+    win.do_step("threshold:0.31")
+    assert win.threshold() == pytest.approx(0.31, abs=1e-6)              # absolute, not +0.31
+    assert win.params.threshold() == pytest.approx(0.31, abs=1e-3)
+    assert len(win.history) == before                                     # nothing moved, so it is not a history step
+
+
+def test_an_elided_label_keeps_the_whole_text(app):
+    from noviceopc.gui.widgets import ElidedLabel
+
+    sentence = "左键拖动边缘 · 滚轮缩放 · 中键/右键平移 · 方向键微调 1 nm（Shift 5 nm）"
+    label = ElidedLabel(sentence)
+    label.show()
+    try:
+        label.resize(120, 22)
+        QApplication.processEvents()
+        assert label.text() != sentence and label.text().endswith("…")
+        assert label.full_text() == sentence and label.toolTip() == sentence
+    finally:
+        label.close()
+
 
 
 def test_every_lesson_asks_for_panels_that_exist():

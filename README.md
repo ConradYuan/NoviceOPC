@@ -385,7 +385,8 @@ src/noviceopc/
   lessons/     课程库：Library / Lesson / Step 的数据模型、check 语法与求值、无头 runner、内置目录、进度文件。无 Qt
   cli/         每个子命令一个模块，惰性分发
   gui/         Qt 前端：canvas（画布）、session（后台线程）、opc_dialog（自动 OPC 对话框）、panels/（八个页签与检查器，
-               由面板注册表声明）、history（实验记录）、mainwindow（装配）、library + lessonview（课程卡片墙与步骤栏）
+               由面板注册表声明）、history（实验记录）、mainwindow（装配）、library + lessonview（课程卡片墙与步骤栏）、
+               widgets（状态栏那个会省略的标签）
 docs/images/              README 配图
 run.py                    免安装启动器（探测解释器，跨平台）
 tests/                    pytest + ruff + mypy 门禁

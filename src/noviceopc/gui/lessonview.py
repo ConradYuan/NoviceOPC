@@ -145,6 +145,11 @@ class StepRail(QWidget):
         self.btn_skip.clicked.connect(self.skip)
         self.btn_prev.clicked.connect(lambda: self.enter(self.index - 1))
         self.btn_next.clicked.connect(lambda: self.enter(self.index + 1))
+        self.actions_row = QHBoxLayout()
+        self.actions_row.setSpacing(8)
+        self.actions_row.addWidget(self.btn_run)
+        self.actions_row.addWidget(self.btn_check)
+        self.actions_row.addStretch(1)      # the pair hugs its text instead of spanning the rail as two full-width bars
         self.row_nav.addWidget(self.btn_prev)
         self.row_nav.addWidget(self.btn_next)
 
@@ -157,8 +162,7 @@ class StepRail(QWidget):
         lay.addWidget(self.txt_body)
         lay.addWidget(self.lbl_hint)
         lay.addWidget(self.lbl_verdict)
-        lay.addWidget(self.btn_run)
-        lay.addWidget(self.btn_check)
+        lay.addLayout(self.actions_row)
         lay.addStretch(1)
         lay.addLayout(self.row_nav)
         lay.addWidget(self.btn_skip)
@@ -282,10 +286,17 @@ class StepRail(QWidget):
             self.lbl_hint.setText(tr("rail.hint").format(hint=self._hint()))
             self.lbl_hint.setVisible(True)
 
+    @property
+    def all_passed(self) -> bool:
+        """True when every step ended with an ok verdict: exactly what a tick on the wall claims."""
+        return all(verdict is not None and verdict.ok for verdict in self.results)
+
     def _pass(self, verdict: Verdict) -> None:
         self.results[self.index] = verdict
         self.stepDone.emit(self.index + 1)
-        if self.index >= len(self.lesson.steps) - 1 and not self._done:
+        # The last step passing is not a finished lesson: the rail lets a learner open any step, so a tick has to mean
+        # every step, the same reason `skip` refuses to tick.
+        if self.index >= len(self.lesson.steps) - 1 and self.all_passed and not self._done:
             self._finish()
 
     def _finish(self) -> None:
@@ -300,8 +311,13 @@ class StepRail(QWidget):
             self.lbl_verdict.setText("")
             theme.set_role(self.lbl_verdict, "")
             return
-        key = "rail.pass" if verdict.ok else "rail.fail"
-        self.lbl_verdict.setText(tr(key).format(detail=verdict.detail))
+        detail = "" if self.lesson.steps[self.index].check == "always" else verdict.detail
+        # `always` is a narrative step: the checker's detail reads "narrative step", which is English internal
+        # shorthand and nothing a learner needs under a Chinese "完成：".
+        if detail:
+            self.lbl_verdict.setText(tr("rail.pass" if verdict.ok else "rail.fail").format(detail=detail))
+        else:
+            self.lbl_verdict.setText(tr("rail.pass_plain" if verdict.ok else "rail.fail"))
         theme.set_role(self.lbl_verdict, "ok" if verdict.ok else "bad")
 
     def _hint(self) -> str:
@@ -365,6 +381,7 @@ class LessonPage(QWidget):
 
     closed = Signal()
     progressChanged = Signal()          # the shell writes the file, so a page never touches the filesystem
+    languageChanged = Signal(str)       # the shell owns the switch: this page only says which one was picked
 
     def __init__(self, lesson: Lesson, lang: str, progress: Progress, start: int = 0,
                  parent: QWidget | None = None):
@@ -418,7 +435,11 @@ class LessonPage(QWidget):
         self.rail.enter(start)
 
     def _on_step_done(self, step: int) -> None:
-        self.progress.mark(self.lesson.key, step, len(self.lesson.steps))
+        total = len(self.lesson.steps)
+        # A bookmark, unless every step is done: passing the last step after jumping to it must not tick the lesson,
+        # which is the same rule `StepRail.skip` follows for the other way of getting to the end.
+        done = self.rail.all_passed
+        self.progress.mark(self.lesson.key, total if done else min(step, total - 1), total)
         self.progressChanged.emit()
 
     def _on_finished(self) -> None:
@@ -427,14 +448,13 @@ class LessonPage(QWidget):
         self.lbl_title.setText(f"{self.lesson.title[language()]}    —  {tr('rail.finish')}")
 
     def _on_language(self, index: int) -> None:
-        lang = str(self.cmb_language.itemData(index))
-        set_language(lang)
-        self.editor.retranslate()
-        self.retranslate()
+        """Hand the pick up to the shell: it switches the editor, the rail and the wall's own picker together."""
+        self.languageChanged.emit(str(self.cmb_language.itemData(index)))
 
     def retranslate(self) -> None:
         self.btn_back.setText(tr("rail.back"))
         self.lbl_title.setText(self.lesson.title[language()])
+        self.editor.retranslate()                 # the page owns its editor: a shell switch has to reach it too
         self.rail.retranslate()
 
     def closeEvent(self, event) -> None:                 # closing the page must stop its worker thread

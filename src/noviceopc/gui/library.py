@@ -192,6 +192,7 @@ class FreePage(QWidget):
     """The full editor, unchanged, behind a way back to the wall."""
 
     closed = Signal()
+    languageChanged = Signal(str)       # the shell owns the switch: this page only says which one was picked
 
     def __init__(self, case_key: str, lang: str, parent: QWidget | None = None):
         super().__init__(parent)
@@ -210,6 +211,8 @@ class FreePage(QWidget):
         header.addWidget(self.lbl_title)
         header.addStretch(1)
         self.editor.move_settings_to(header)        # the free lab carries the same pair in the same place
+        self.editor.cmb_language.currentIndexChanged.connect(
+            lambda i: self.languageChanged.emit(str(self.editor.cmb_language.itemData(i))))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -259,6 +262,7 @@ class LibraryWindow(QMainWindow):
         page = LessonPage(lesson, language(), self.progress, self.progress.resume(key), self)
         page.closed.connect(self.show_wall)
         page.progressChanged.connect(self.save_progress)
+        page.languageChanged.connect(self.set_language_now)
         self.page = page
         self.stack.addWidget(page)
         self.stack.setCurrentWidget(page)
@@ -269,6 +273,7 @@ class LibraryWindow(QMainWindow):
         self._close_page()
         page = FreePage(case_key, language(), self)
         page.closed.connect(self.show_wall)
+        page.languageChanged.connect(self.set_language_now)
         self.page = page
         self.stack.addWidget(page)
         self.stack.setCurrentWidget(page)
@@ -277,6 +282,7 @@ class LibraryWindow(QMainWindow):
     def show_wall(self) -> None:
         self._close_page()
         self.wall.retranslate()                            # language and ticks may have changed while a page was open
+        self._sync_pickers(language())
         self.stack.setCurrentWidget(self.wall)
         self.retranslate()
 
@@ -290,15 +296,33 @@ class LibraryWindow(QMainWindow):
 
     # ------------------------------------------------------------------ state
     def save_progress(self) -> None:
+        """Write the file; the wall is redrawn when it is shown again, not on every step behind a page."""
         save(self.progress, self.progress_path)
-        self.wall.refresh()
 
     def set_language_now(self, lang: str) -> None:
+        """The one place the UI language changes: every picker, the wall and whatever page is open.
+
+        Two controls that can disagree are worse than one: the wall has a picker and a lesson page has the editor's, so
+        a switch from either has to reach both -- and the editor, whose toolbar and panels are Chinese or English on
+        their own account."""
         set_language(lang)
+        self._sync_pickers(lang)
         self.wall.retranslate()
         if self.page is not None:
             self.page.retranslate()
         self.retranslate()
+
+    def _sync_pickers(self, lang: str) -> None:
+        """Put every language picker on `lang` without firing its handler (that would loop back into the switch)."""
+        pickers = [self.wall.cmb_language]
+        if self.page is not None:
+            pickers.append(self.page.editor.cmb_language)
+        for combo in pickers:
+            index = combo.findData(lang)
+            if index >= 0 and combo.currentIndex() != index:
+                combo.blockSignals(True)
+                combo.setCurrentIndex(index)
+                combo.blockSignals(False)
 
     def retranslate(self) -> None:
         if self.page is None:

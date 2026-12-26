@@ -39,6 +39,19 @@ def test_an_unknown_check_is_refused():
             split(spec)
 
 
+def test_an_operator_is_refused_where_it_would_mean_nothing():
+    """`always>=3` used to parse and then evaluate as a plain `always`: a step that ticks itself, typo and all."""
+    for spec in ("always>=3", "case<=1", "epe.better>2", "epe.saturated<0.5", "node>=22"):
+        with pytest.raises(ValueError):
+            split(spec)
+    assert split("epe.rms<=2.5") == ("epe.rms", "<=", "2.5")   # the numbers keep their operators
+
+
+def test_a_number_that_is_not_a_number_is_refused_when_the_check_is_read():
+    with pytest.raises(ValueError):
+        split("epe.rms<=1.2.3")
+
+
 def test_an_unknown_action_is_refused():
     with pytest.raises(ValueError):
         parse_action("simulate:everything")
@@ -65,6 +78,22 @@ def test_checks_read_the_state():
     run.run_step(3)                                         # auto:2
     assert evaluate("epe.better", state).ok
     assert state.rms < before
+
+
+def test_an_auto_step_renders_once_per_iteration():
+    """`auto:2` used to render three times: it re-rendered the untouched engine before its first correction."""
+    run = LessonRun(lesson_by_key("line_end_opc"), DRAFT)
+    engine = run.state.engine
+    renders, original = [], engine.render
+
+    def counting_render():
+        renders.append(1)
+        return original()
+
+    engine.render = counting_render
+    run.run_step(3)                                         # auto:2 (step 3 of line_end_opc)
+    assert len(renders) == 2
+    assert evaluate("epe.rms<=3.5", run.state).ok            # and the result is the one the lesson asks for
 
 
 def test_threshold_checks_measure_against_the_anchor():
@@ -173,6 +202,9 @@ def test_progress_survives_a_missing_or_broken_file(tmp_path):
     junk = tmp_path / "junk.json"
     junk.write_text('{"completed": "all", "steps": {"aerial_image": "two", "dense_opc": 0}}', encoding="utf-8")
     assert load(junk).completed == set() and load(junk).steps == {}
+    boolean = tmp_path / "boolean.json"
+    boolean.write_text('{"steps": {"aerial_image": true}}', encoding="utf-8")   # `true` is an int in Python
+    assert load(boolean).steps == {}
 
 
 def test_the_progress_path_can_be_pointed_elsewhere(tmp_path, monkeypatch):

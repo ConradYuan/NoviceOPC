@@ -197,10 +197,12 @@ class LessonRun:
         self._render()
 
     def _auto(self, steps: int) -> None:
+        """`steps` feedback iterations: each one reads the frame the previous one left, then renders once."""
         for _ in range(max(1, steps)):
-            self.state.frame = self.state.engine.render()
+            # `frame` is current on entry and after every render below, so the first iteration reads the state the
+            # last action left instead of re-rendering it (one wasted frame per call, at 30-60 ms each).
             self.state.engine.deltas = feedback_step(self.state.engine.deltas, self.state.frame.epe)
-        self._render()
+            self._render()
 
     def _drag(self, arg: str | None) -> None:
         where, _, distance = (arg or "").partition(":")

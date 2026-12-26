@@ -190,7 +190,8 @@ QPlainTextEdit:disabled, QTextEdit:disabled {{
 }}
 QComboBox {{ padding-right: 22px; }}
 QComboBox::drop-down {{ border: 0; width: 20px; }}
-QComboBox::down-arrow {{ width: 0; height: 0; }}
+/* The arrow is Fusion's own. An earlier rule zeroed its size, which deleted the only cue that a box opens a list:
+   "中文" and "标准" then read as plain text fields. */
 QComboBox QAbstractItemView {{
     background: {SURFACE}; border: 1px solid {BORDER_STRONG}; border-radius: {RADIUS}px;
     padding: 4px; outline: 0;

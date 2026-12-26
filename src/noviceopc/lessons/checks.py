@@ -40,6 +40,7 @@ BETTER_NM = 0.5         # how much the EPE rms has to drop for "better" to mean 
 
 _SIMPLE = ("always", "moved", "epe.better", "epe.saturated")
 _ARG_NAMES = ("case", "node", "threshold")     # '<name>:<word>', e.g. case:contact, threshold:raised
+_COMPARED = ("threshold", "moved", "epe.rms", "epe.max")    # the only names a <, <=, >, >= may follow
 _SPEC = re.compile(r"^(?P<name>[a-z][a-z_.]*)(?:(?P<op><=|>=|<|>)(?P<value>[-+]?[0-9.]+)|:(?P<arg>.+))?$")
 
 
@@ -95,6 +96,11 @@ def split(spec: str) -> tuple[str, str | None, str | None]:
         raise ValueError(f"malformed check {spec!r}")
     name, op, value, arg = m.group("name"), m.group("op"), m.group("value"), m.group("arg")
     if op is not None:
+        # An operator is only meaningful on a number. Without this, `always>=3` parsed and then quietly evaluated as
+        # `always` -- a check that can never fail, in a step that therefore ticks itself.
+        if name not in _COMPARED:
+            raise ValueError(f"check {spec!r}: only {', '.join(_COMPARED)} take an operator; {name!r} does not")
+        _number(value, spec)                    # `epe.rms<=1.2.3` matches the pattern but is not a number
         return name, op, value
     if arg is not None:
         if name not in _ARG_NAMES:

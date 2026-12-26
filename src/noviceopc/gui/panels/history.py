@@ -9,7 +9,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPalette, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QHBoxLayout,
+    QGridLayout,
     QHeaderView,
     QLabel,
     QPushButton,
@@ -116,9 +116,17 @@ class HistoryPanel(QWidget):
         self.btn_redo.clicked.connect(self.redoRequested.emit)
         self.btn_restore.clicked.connect(lambda: self.restoreRequested.emit(self._current_row()))
         self.btn_ghost.clicked.connect(self._toggle_ghost)
-        buttons = QHBoxLayout()
-        for button in (self.btn_undo, self.btn_redo, self.btn_restore, self.btn_ghost):
-            buttons.addWidget(button)
+        # Two rows, not one: "Go to this step" and "Compare with this step" are long in English, and a lesson page
+        # gives this panel half a window -- a single row then squeezed the last button until its text was cut off.
+        # Undo/redo stay together; jumping and comparing, which act on the selected row, stay together.
+        buttons = QGridLayout()
+        buttons.setHorizontalSpacing(6)
+        buttons.setVerticalSpacing(6)
+        buttons.addWidget(self.btn_undo, 0, 0)
+        buttons.addWidget(self.btn_redo, 0, 1)
+        buttons.addWidget(self.btn_restore, 1, 0)
+        buttons.addWidget(self.btn_ghost, 1, 1)
+        buttons.setColumnStretch(2, 1)              # the spare width goes right, not into four wide buttons
 
         self.table = QTableWidget(0, len(COLUMNS), self)
         self.table.verticalHeader().setVisible(False)

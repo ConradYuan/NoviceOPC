@@ -236,6 +236,56 @@ def test_switching_language_repaints_the_wall(shell):
     assert shell.wall.lbl_title.text() == before
 
 
+def test_a_language_switch_reaches_the_editor_and_both_pickers(shell):
+    """The wall and a lesson page each have a picker. Either one has to reach the other, and the editor's toolbar."""
+    page = shell.open_lesson("line_end_opc")
+    _settle(page.editor)
+    try:
+        shell.set_language_now("en")                          # the wall's switch, with a page open
+        assert page.lbl_title.text() == page.lesson.title["en"]
+        assert page.editor.act_edit.text() == "Drag edges"     # the toolbar, not just the rail
+        assert page.cmb_language.currentData() == "en"
+
+        page.cmb_language.setCurrentIndex(0)                  # the page's own picker, back to Chinese
+        assert page.editor.act_edit.text() == "拖边"
+        assert page.lbl_title.text() == page.lesson.title["zh"]
+        assert shell.wall.cmb_language.currentData() == "zh"   # the wall's picker followed
+    finally:
+        shell.set_language_now("zh")
+        _settle(page.editor)
+        page.editor.close()
+
+
+def test_the_wall_is_rebuilt_on_the_way_back_not_on_every_step(shell):
+    """Every step writes the progress file; rebuilding the hidden wall each time buys nothing and costs ~30 widgets."""
+    page = shell.open_lesson("aerial_image")
+    card = shell.wall.cards["aerial_image"]
+    _settle(page.editor)
+    try:
+        page.rail.enter(0)                                    # an observe step: it passes as soon as it is open
+        assert _wait_for(page.rail.next_enabled)
+        assert shell.wall.cards["aerial_image"] is card        # same card object: the wall was left alone
+    finally:
+        _settle(page.editor)
+        page.editor.close()
+
+
+def test_jumping_to_the_last_step_does_not_tick_the_lesson(shell):
+    """The rail lets a learner open any step; a tick still has to mean the whole lesson, as a skip does not tick."""
+    page = shell.open_lesson("aerial_image")
+    rail = page.rail
+    _settle(page.editor)
+    try:
+        rail.enter(len(rail.lesson.steps) - 1)
+        assert _wait_for(rail.next_enabled)
+        assert rail.results[-1] is not None and rail.results[-1].ok
+        assert not shell.progress.is_complete("aerial_image")
+        assert shell.progress.resume("aerial_image") == len(rail.lesson.steps) - 2   # bookmarked one step back
+    finally:
+        _settle(page.editor)
+        page.editor.close()
+
+
 def test_the_progress_file_is_only_written_when_asked(shell, tmp_path):
     path = shell.progress_path
     assert path is not None and not path.exists()             # a fresh shell reads, it does not create

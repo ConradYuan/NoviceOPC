@@ -91,6 +91,10 @@
 
 ### 改动
 
+- **写进度文件时不再重建隐藏的书架**：`save_progress()` 原来顺手 `wall.refresh()`，一节课 4–5 步就重建 4–5 轮（每轮约
+  30 个控件），而书架根本看不见；回到书架时 `show_wall()` 本来就会重建，所以删掉那一次。
+- **进度文件不再把 `true` 当步数**：JSON 的 `true` 在 Python 里是 `int` 1，`Progress.from_dict` 会把它读成「停在第 1
+  步」。排除 `bool` 后按未知值跳过。
 - **界面观感统一到一张样式表**：十几处内联 `setStyleSheet` 全部删掉——卡片墙的 `CARD_QSS`、步骤栏的 `OK_COLOR` /
   `BAD_COLOR`、五个面板里的零散 `lbl_*.setStyleSheet(...)`——改成 objectName（`lessonCard` / `cardWall` / `stepRail` /
   `pageHeader`）与 `theme.set_role(...)`。字号 9 pt → 10 pt，卡片最小高度 150 → 132 px（内容本来只要 132，多出来的是
@@ -125,6 +129,46 @@
 
 ### 修复
 
+- **check 语法允许把运算符挂在不需要数的名字上**：`always>=3`、`case<=1` 以前能通过 `split()`，`evaluate()` 接着把运算符
+  悄悄丢掉、按 `always` 求值——于是一个「永远不会失败」的步骤会自己打勾，而「导入时就报错」的承诺也没兑现。现在只有
+  `threshold` / `moved` / `epe.rms` / `epe.max` 接受 `<` `<=` `>` `>=`，其余在 `split()` 里就抛 `ValueError`；
+  `epe.rms<=1.2.3` 这种「匹配正则但不是数」的也在 `split()` 阶段报错，不再拖到求值。
+- **`auto:N` 多渲染一帧（`LessonRun._auto`）**：先把没改动的引擎重渲一次再算第一步修正，`auto:2` 因此渲染 3 次（每次
+  30–60 ms）。改成「用上一动作留下的帧算修正，再渲染」，`auto:2` 正好 2 次，逐步的数字不变。
+- **`threshold:0.31` 在 GUI 里被当成「+0.31」**：`do_step("threshold:V")` 原来只走 `nudge_threshold(delta)`，绝对值和
+  runner 的语义不一致。新增 `apply_threshold(arg)`：`+0.03` 是移动、`0.31` 是设定，与无头 runner 同一份语法；表单留
+  三位小数的读数、引擎留精确值（与 `reanchor` 同一种分工）。改阈值不动掩模，因此不记实验记录。
+- **课程钉住的工艺节点在换案例后丢失**：runner 每次都按 `lesson.node` 重建，GUI 只在第一次 `_on_prepared` 里用掉一次
+  `_pending_node`，之后 `case:` 换案例就回到案例自带的配方。现在保留 `_lesson_node`，每次案例落地后重新应用，两条
+  路径对同一个字符串给出同一个结果。
+- **跳到最后一课再通过就打勾**：步骤栏允许直接点任意一步，而 `Progress.mark(step=总步数)` 会记成完成——与「跳过不打勾」
+  自相矛盾。现在只有每一步都通过才打勾（`StepRail.all_passed`），否则只记书签（`min(step, total - 1)`）；「这门课
+  走完了」也只在真走完时出现。
+- **语言开关只到一个控件**：在书架换语言，已打开课程页的工具栏 / 面板仍是中文（`set_language_now()` 没走到
+  `page.editor.retranslate()`）；在课程页换语言，书架那个下拉框又停在旧值。现在语言切换只有一处
+  （`LibraryWindow.set_language_now`），两个下拉框用 `blockSignals` 同步，页面的 `retranslate()` 负责自己的编辑器。
+- **下拉框没有箭头**：主题里 `QComboBox::down-arrow { width: 0; height: 0; }` 把 Fusion 画的箭头压成 0×0，「标准」
+  「中文」看起来像纯文本框。删掉这条规则（`drop-down` 的 20 px 与 `padding-right` 保留）。
+- **课程页里状态栏提示被切断**：阅读器只占半个窗口时，`左键拖动边缘 · …（Shift 5 nm）` 比给它的宽度长，`QLabel` 会在
+  窗口边缘切在半个字上。新增 `gui/widgets.py::ElidedLabel`：按可用宽度画成「…」结尾，完整句子留在 tooltip，宽度
+  下限 160 px。（尺寸策略用 `Ignored` 时状态栏会直接给它 0；`minimumSizeHint` 也不能读已经省略过的文本，否则一旦被
+  压成空就再也长不回来。）
+- **步骤栏的两个动作按钮拉满整栏**：「演示这一步」「检查」各占一整行、右侧一条整空白，最该点的按钮反而像进度条。
+  改为一排靠左，与「向导」页的「打开参数页」同一种做法。
+- **「完成：narrative step」**：`always` 这类叙述步的说明是检查器里的英文内部用语，中文界面下整句读不通。步骤的
+  check 是 `always` 时只显示「完成」/「Done」（新增 `rail.pass_plain`）。
+- **状态栏的帧时间不跟着语言走**：`帧 30 ms` 只在渲染落地那一下写，切到英文后不等新的一帧就一直停在中文（同一行
+  的网格、EPE 已经换了）。状态栏的全部读数现在都由 `_update_status()` 从「引擎 + 画布上这一帧」重新写，`_on_frame`
+  只调它，切语言时也就一并刷新。
+- **英文界面下工具栏溢出成「»」**：课程页把编辑器挤到 1100 px 左右时，`Reset corrections` / `Auto-correct one step` /
+  `Fit to window` 把「自动 OPC」推进了溢出菜单。工具栏改用短名（新增 `action.reset_short` / `action.auto_short` /
+  `action.fit_short`：重置 / 自动一步 / 适应，英文 Reset / Auto step / Fit），全称留在 tooltip 与菜单里——沿用文件三项
+  早就有的 `setIconText` 做法。
+- **英文界面下 dock 标题一直是「面板」**：`retranslate()` 只翻菜单、页签与面板内容，标题是 `_build_dock()` 在建窗口
+  那一刻用当时的语言钉死的。现在每个 dock 的标题都由 `retranslate()` 设置（side 用 `dock.side`，其余用面板标题），
+  `_build_dock()` 不再自己设。
+- **「实验记录」四个按钮在英文下被裁掉尾字**：`Compare with this step` 一行放不下，末尾切在「›mpare with this ste」。
+  四个按钮改成 2×2 网格（撤销 / 重做一行，回到这一步 / 对比一行），两列不再互相挤。
 - **检查器里的术语链接是纯蓝 + 洋红**：富文本锚点读的是 `QPalette` 的 `Link` / `LinkVisited`，不是 QSS，而主题只设了
   `Highlight`——于是「EPE? · 阈值? · 碎片?」用的是调色板默认的 `#0000ff`，点过一次变成 `#ff00ff`，在 10 pt 下和主色
   按钮摆在一起既晃眼又发虚。`theme.palette()` 现在补上 `Link = #2563eb`、`LinkVisited = #1746a2`（与主色同族），
