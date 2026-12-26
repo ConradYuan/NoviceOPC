@@ -166,12 +166,13 @@ class CardWall(QWidget):
             grid = QGridLayout(grid_host)
             grid.setContentsMargins(0, 6, 0, 14)
             grid.setSpacing(12)
+            cols = min(3, len(shelf.lessons))         # a two-lesson shelf fills the width instead of leaving a hole
             for i, lesson in enumerate(shelf.lessons):
                 card = LessonCard(lesson, self.progress.is_complete(lesson.key), grid_host)
                 card.clicked.connect(self.lessonChosen.emit)
                 self.cards[lesson.key] = card
-                grid.addWidget(card, i // 3, i % 3)
-            for col in range(3):
+                grid.addWidget(card, i // cols, i % cols)
+            for col in range(cols):
                 grid.setColumnStretch(col, 1)
             self.body_lay.addWidget(grid_host)
         self.body_lay.addStretch(1)
