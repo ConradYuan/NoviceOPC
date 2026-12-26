@@ -5,7 +5,7 @@
 它想解决两件事：
 
 - **看得见的修正**。真实 OPC 软件把修正藏在迭代里。这里每拖动一段边缘，空中像、印制轮廓和每段碎片（fragment）的 EPE 读数都会实时更新——只重新光栅化掩模变化的那一小块，所以单帧可以做到几十毫秒。
-- **讲得清的物理**。内置六步教学向导、五个典型案例和一份中英术语表，把「为什么线端会回缩」「阈值是怎么定出来的」讲明白。
+- **讲得清的物理**。内置六步教学向导、五个典型案例、一份中英术语表和一套可扩展的课程库（`noviceopc lesson`），把「为什么线端会回缩」「阈值是怎么定出来的」讲明白。
 
 物理内核来自 [LithoMask](https://github.com/AtharvSagare/LithoMask)（MIT 许可，固定在 v1.0.0），本项目在其之上重写了产品层：拖边预览、增量光栅化、工艺节点预设、教学向导和界面。
 
@@ -95,8 +95,10 @@ noviceopc gui                     # 或 noviceopc-gui
 ### 1. 图形界面
 
 ```bash
-noviceopc gui [--case KEY] [--lang zh|en]
+noviceopc gui [--case KEY] [--lang zh|en] [--panels params,inspector]
 ```
+
+`--panels` 只构建点名的面板（见下文「学习库」），默认全部加载。
 
 | 操作 | 方式 |
 | --- | --- |
@@ -259,13 +261,60 @@ print(result.epe_before["rms"], "->", result.epe_after["rms"])
 
 版图读写（GDSII / OASIS）在 `noviceopc.process.layout_io`：`read_polygons(path)` 把层次展平成 nm 的 `Polygon` 列表（保留层号），`write_polygons(path, polys)` 反过来写成一个单胞。GUI 和 `noviceopc opc` 用的是同一套代码。
 
+## 学习库
+
+课程是**数据**，不是代码。`noviceopc.lessons` 分三层：`Library`（书架）→ `Lesson`（一门课：哪个案例、哪个工艺节点、几分钟、要哪些面板）→ `Step`（一步：讲什么、替学习者做什么 `action`、怎样算做完 `check`）。同一份目录喂给三个调用方——`noviceopc lesson`、测试、以及将来的课程卡片墙，所以课里写的数字和跑出来的数字不会各说各话。
+
+```bash
+noviceopc lesson                        # 列书架、课程与它需要的面板
+noviceopc lesson line_end_opc           # 无头走完一门课，逐步打印检查结果
+noviceopc lesson dense_opc --lang zh --brief
+noviceopc lesson --all --quality draft --report lesson.json
+```
+
+无头跑课会真的建引擎（锚定阈值、渲染）、载案例、换节点、改阈值、拖碎片、跑自动修正，每一步之后求值 `check`。退出码与 `opc` 同义：`0` 全部通过，`2` 输入有误（未知课程、同时给课程名和 `--all`），`3` 跑完了但有检查没过。`--report` 另存一份 JSON（`version` / `quality` / `passed` / 每步的 `action`、`check`、`ok`、`detail` 与 `numbers`）。
+
+### 课程模型
+
+| 字段 | 含义 |
+| --- | --- |
+| `Lesson.case`、`Lesson.node` | 在哪个教学案例上做；`node` 是开课时载入的工艺节点（`None` = 案例自带） |
+| `Lesson.panels`、`Step.panels` | 这一课 / 这一步要用到的界面组件（`params`、`inspector`、`window`、`history`、`sraf`…） |
+| `Step.action` | 这一步替学习者做的一件事：`observe`（只是让他看）、`show:<panel>`（切到某个页签）、`case:<key>`、`node:<key>`、`threshold:+0.03`（相对）/ `threshold:0.24`（绝对）、`auto:2`（自动修正两步）、`drag:worst:8`（把最差碎片沿 EPE 方向推 8 nm）、`reset` |
+| `Step.check` | 怎样算做完：`always`、`case:KEY`、`node:KEY`、`threshold:raised` / `threshold:lowered` / `threshold>=V`、`moved` / `moved>=V`、`epe.rms<=V`、`epe.max>=V`、`epe.better`（比这一步开始时低 0.5 nm 以上）、`epe.saturated`（每个目标边都顶在搜索窗上） |
+| `Step.hint` | 学习者自己动手却卡住时的那一句话 |
+
+课里引用的数字（5.3 nm、2.6 nm…）就是 `noviceopc lesson` 在 `--quality standard` 下报出来的数；`check` 写得比它们松一点，换台机器、换个 BLAS 也不会把一门课卡在最后一步。`check` 的语法在导入时就校验，写错的检查名或动作名会在测试里立刻报错，而不是变成一步永远做不完的课。
+
+内置两架书架、四门课：**基础**（`aerial_image`：从掩模到空中像，换 KrF / EUV 看 λ/NA；`threshold_cd`：阈值就是线宽）与**修正**（`line_end_opc`：线端回缩与碎片位移；`dense_opc`：把一排线修平，110 个碎片）。新增一门课只需要在 `lessons/catalog.py` 里加一个 `Lesson`，不用碰界面。
+
+### 只加载这一步要用的组件
+
+一门课只声明它用得到的组件，窗口就只建这些，其余页签与 dock 根本不存在（不是隐藏）：
+
+```bash
+noviceopc gui --panels params,inspector     # 参数页 + 联动检查器
+noviceopc gui --panels inspector            # 连页签区都不建
+noviceopc gui --case dense_lines --panels params,window
+```
+
+`MainWindow(case, lang, panels)` 内部所有联动（参数 → 重算、选中 → 检查器、记录 → 列表、载入 GDS → 切图层）都先问「这个面板加载了吗」。未知的面板键直接报错并列出可用键——拼错的键在课程里会表现成一个空页签，看起来像课程的 bug。`DEFAULT_PANELS` 是注册顺序，也是页签顺序：`--panels` 不管怎么写都按注册顺序建，不会打乱页签下标。
+
+**EPE 反馈只有一份实现**：`preview/feedback.py` 的 `feedback_step()`（增益 0.6、夹在 ±80 nm）同时供 GUI 的「自动修正一步」和课程 runner 使用，改增益不会再出现两处常量各自漂移。
+
+### 现状与下一步
+
+已完成：课程数据模型与校验、`check` 的语法与求值、无头 `LessonRun`、`noviceopc lesson` 子命令与 JSON 报告、面板子集加载。
+
+没做：GUI 的课程卡片墙与步骤栏（`QStackedWidget` 在卡片墙和现有 `MainWindow` 之间切换）、进度持久化、把 `Step.action` 接到窗口的 `do_step`（它目前只认 `params` / `case:` / `threshold:` / `select:worst` / `auto`，还不认 `node:`、`drag:worst:N`、`show:<panel>`）。在那之前，一进 GUI 仍然是现在的自由实验界面。见 [`ROADMAP.md`](ROADMAP.md)。
+
 ## 物理模型
 
 - **成像**：标量 Abbe 部分相干成像。Hopkins 交叉传递系数（TCC）做 SOCS 核分解，预览时按质量档位只保留能量占比前几的核。
 - **照明**：光源是瞳孔面（σ 单位）上的强度分布，定义在 `noviceopc.process.source`：在 vendor 内核的 `Source` 之上做了子类扩展（常规、环形、偶极、四极、十字四极、五极、N 极多极、高斯、椭圆 / 椭圆环、自由像素共 10 种），**没有改动内核源码**；内核只回调 `source(sx, sy)`、读 `sigma_max` 并用 `repr` 做缓存键，所以新形状直接进入同一个 SOCS 分解。自由像素可调 3–129 的 `N×N` 网格（覆盖 σ ≤ 1 的瞳孔圆内），每格强度 0–1；`process/source_io.py` 负责它的 `.src` / `.csv` / `.txt` / `.json` 读写。
 - **清场归一化**：对 vendor 内核做了唯一一处改动——`Imager.image_from_transmission()` 除以 `clear_field_response()`。实空间核被裁剪到小于核域的网格时清场响应会掉到 0.98（193 nm / NA 1.35），除以它恢复 TCC(0,0)=1，且不增加 FFT。
 - **光刻胶**：恒定阈值（CTR）。阈值由「孤立线按画出来的尺寸印出来」锚定，锚定场按核域定尺寸——vendor 的 `ProcessModel.anchored` 固定用 2 µm 方阵，比 i 线 / g 线的核域（8λ/NA，5–10 µm）还窄，核会折回到锚定图形上，250 nm KrF 线因此得到 0.2578 而不是 0.2724。锚定在**名义焦面**做，离焦只改成像相位、不改变阈值，所以工艺窗口每个离焦点和画布用同一个阈值。
-- **修正**：边缘碎片化 + EPE 反馈；`FragmentedLayout.build(deltas)` 就是拖边预览的钩子。内核里还预留了 MRC、SRAF、ILT 的接口。
+- **修正**：边缘碎片化 + EPE 反馈；`FragmentedLayout.build(deltas)` 就是拖边预览的钩子。反馈本身只有一份实现（`preview/feedback.py`：增益 0.6、夹在 ±80 nm），GUI 的「自动修正一步」与课程 runner 都调它。内核里还预留了 MRC、SRAF、ILT 的接口。
 
 ### 已知局限
 
@@ -297,7 +346,8 @@ print(result.epe_before["rms"], "->", result.epe_after["rms"])
 src/noviceopc/
   kernel/      vendor 的 LithoMask 内核（optics / resist / geometry / layout / opc），不做 lint 和类型检查
   process/     工艺层：Recipe / Optics / Case / Node、节点与案例预设、光源模型与光源文件读写（source.py / source_io.py）、锚定阈值、版图读写。无 Qt
-  preview/     拖边预览：碎片↔屏幕映射、ROI 增量光栅化、三档质量、引擎工厂、把 OPC 结果反解成碎片位移（fit.py）。无 Qt
+  preview/     拖边预览：碎片↔屏幕映射、ROI 增量光栅化、三档质量、引擎工厂、EPE 反馈、把 OPC 结果反解成碎片位移（fit.py）。无 Qt
+  lessons/     课程库：Library / Lesson / Step 的数据模型、check 语法与求值、无头 runner、内置目录。无 Qt
   cli/         每个子命令一个模块，惰性分发
   gui/         Qt 前端：canvas（画布）、session（后台线程）、opc_dialog（自动 OPC 对话框）、panels/（八个页签与检查器，
                由面板注册表声明）、history（实验记录）、mainwindow（装配）

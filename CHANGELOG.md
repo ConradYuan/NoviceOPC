@@ -7,6 +7,24 @@
 
 ### 新增
 
+- **学习库：课程即数据 + 无头跑课 + `lesson` 子命令**：新增 `src/noviceopc/lessons/`（无 Qt）。`model.py` 定义
+  `Library` / `Lesson` / `Step`——一门课声明它用哪个案例与工艺节点、几分钟、需要哪些面板，每一步声明 `action`
+  （要做什么）与 `check`（怎样算完成），正文与提示都是中英双语数据；`checks.py` 解析并在导入时校验 check 语法
+  （`always`、`case:KEY`、`node:KEY`、`threshold:raised|lowered|>=V`、`moved[>=V]`、`epe.rms<=V`、`epe.max>=V`、
+  `epe.better`、`epe.saturated`），求值返回带说明的 `Verdict`；`runner.py` 的 `LessonRun` 用真实引擎无头走课
+  （锚定阈值、渲染、载案例、换节点、改阈值、把最差碎片沿 EPE 方向推 N nm、跑 EPE 反馈），逐步记录
+  `StepResult`（`ok` / `detail` / `numbers`）。`catalog.py` 内置两架书架四门课（`aerial_image`、`threshold_cd`、
+  `line_end_opc`、`dense_opc`）。`noviceopc lesson` 列出书架 / 跑一门课 / `--all`、`--quality`、`--lang`、`--brief`、
+  `--report PATH`（JSON：`version` / `quality` / `passed` / 每步 action、check、numbers），退出码 0 全过、2 输入有误、
+  3 跑完但有检查没过（与 `opc` 的「跑完了但不是成功」同义）。
+- **GUI 只加载这一步要用的面板**：`MainWindow(case_key, lang, panels)` 与 `noviceopc gui --panels params,inspector`
+  只构建点名的面板，其余页签与 dock 不创建（不是隐藏）；`panel_keys()` 按 `PANELS` 注册顺序返回、未知键抛
+  `ValueError`（CLI 里转成 `ap.error`），`panel(key)` 取面板、缺失时抛 `AttributeError` 并列出已有面板。九处类型化属性
+  改为经 `panel()` 取，所有联动加了「这个面板加载了吗」的守卫（参数同步、重算后的窗口/图层刷新、选中 → 检查器、
+  记录列表、`do_step` 的 `params` / `threshold:` 分支、术语跳转、打开 GDS 切图层）。`gui/panels/__init__.py` 新增
+  `DEFAULT_PANELS`（注册顺序即页签顺序）。
+- **EPE 反馈抽成一份实现**：新增 `preview/feedback.py`（`GAIN = 0.6`、`MAX_BIAS = 80.0`、`feedback_step()`），GUI 的
+  「自动修正一步」与课程 runner 都调它；`gui/canvas.py` 的 `MAX_BIAS` 改为从 `preview` 导入。
 - **GUI 自动 OPC**：工具栏新增「自动 OPC…」对话框（`gui/opc_dialog.py`），可选 `rule` / `model` / `inverse` 阶段、
   是否带 `sraf` 阶段、模型迭代上限、`tol`、逆向迭代数与 MRC（最小线宽/间距、最大位移、掩模网格），并可「载入
   opc.json… / 保存配置…」（与 `opc --config` 同一 `process/opc_config` 格式）。对话框用后台线程调
@@ -46,6 +64,8 @@
 
 ### 改动
 
+- **自动修正改用共享的 EPE 反馈**：`MainWindow.auto_step()` 改调 `preview.feedback_step()`（行为不变：0.6 × EPE、
+  夹在 ±80 nm），删掉 `mainwindow.py` 里重复的 `AUTO_GAIN` 常量，增益只在一处维护。
 - **停止支持 Python 3.10**：3.10 上的 CI / CLI 问题不再处理。`requires-python` 升为 `>=3.11`、移除 3.10 classifier，
   ruff 与 mypy 目标版本升到 3.11，CI 矩阵改为 **Python 3.11 / 3.13** × Ubuntu / Windows / macOS。
 

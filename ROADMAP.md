@@ -215,6 +215,14 @@ EL 带「≥」是因为默认剂量网格（±12%）还不够宽，真实窗口
   实验记录快照扩展记录掩模与辅助层，撤销 / 重做 / 对比可还原。
 - 停止支持 Python 3.10（**已完成 2026-12-21**）：3.10 的 CI / CLI 反复出问题，最低版本提高到 3.11；ruff / mypy
   目标升到 3.11，CI 矩阵改为 Python 3.11 / 3.13。
+- 课程模型 + 无头 runner + `lesson` 子命令 + 面板子集加载（**已完成 2026-12-26，未发版**）：`lessons/` 把课做成数据
+  （`Library` → `Lesson` → `Step`，每步带 `panels` / `action` / `check` / `hint`），`checks.py` 校验并求值 check 语法，
+  `runner.py` 的 `LessonRun` 无头建引擎、载案例/节点、改阈值、拖最差碎片、跑 EPE 反馈并逐步判定；内置两架书架四门课
+  （`aerial_image`、`threshold_cd`、`line_end_opc`、`dense_opc`）。`noviceopc lesson [KEY|--all] [--quality] [--lang]
+  [--brief] [--report PATH]` 列课 / 跑课 / 出 JSON 报告，退出码 0 / 2 / 3 与 `opc` 同义。EPE 反馈抽到
+  `preview/feedback.py`（GUI 自动修正与 runner 共用一份增益与夹取）。`MainWindow(case, lang, panels)` 与
+  `noviceopc gui --panels a,b` 只构建点名的面板，未知键以 `ValueError` / `ap.error` 拒绝。**未做**：课程卡片墙与步骤栏
+  外壳（`QStackedWidget`）、进度持久化、把 `Step.action` 接到 `do_step`（`node:`、`drag:worst:N`、`show:<panel>` 尚未接）。
 - 工作区存盘：把实验记录、当前选择与视图布局存回工程文件。
 - Bossung 曲线 ↔ 画布高亮联动；并排双画布的前后对比。
 - SRAF 的条间距按 MRC 规则反查（`clearance` 仍是常数）；单根辅助条的手动增删。
