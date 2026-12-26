@@ -20,14 +20,13 @@ from PySide6.QtWidgets import QWidget
 
 from ..kernel.geometry import Polygon
 from ..kernel.resist import extract_contours
-from ..preview import PreviewEngine, ViewTransform, drag_delta, fragment_layers, fragment_segments, hit_test
+from ..preview import MAX_BIAS, PreviewEngine, ViewTransform, drag_delta, fragment_layers, fragment_segments, hit_test
 from ..preview.engine import Frame
 from .colors import epe_color
 from .i18n import tr
 
 Layer = tuple[int, int]
 
-MAX_BIAS = 80.0          # nm, largest fragment shift the canvas allows
 HANDLE_PX = 8.0          # pick radius in screen pixels
 MIN_SCALE, MAX_SCALE = 0.02, 40.0
 GHOST_COLOR = QColor(255, 120, 200)
