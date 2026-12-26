@@ -1,0 +1,302 @@
+"""The learning library on screen: a card wall of lessons, and the views a card or the free-lab button opens.
+
+The wall is the first thing a learner meets. Each card is one lesson, grouped under its shelf, and a finished lesson
+keeps its tick across runs (:mod:`noviceopc.lessons.progress`). Opening a card builds a :class:`LessonPage`, which loads
+only the panels that lesson asks for; opening 自由实验 builds the full editor, so nothing the old window could do is
+lost -- it simply is not the first thing on screen any more.
+
+The shell owns the progress file and the stack, and nothing else: the wall draws, the page drives, and a page tells the
+shell when to write."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QScrollArea,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..lessons import LESSONS, LIBRARY, Lesson, Progress, lesson_by_key
+from ..lessons.progress import load, save
+from .i18n import LANGUAGES, language, set_language, tr
+from .lessonview import LessonPage
+from .mainwindow import MainWindow
+
+CARD_QSS = """
+QFrame#lessonCard { background: #ffffff; border: 1px solid #d8dde3; border-radius: 10px; }
+QFrame#lessonCard:hover { border: 2px solid #3b7ddd; }
+QLabel#cardTitle { font-size: 15px; font-weight: 600; }
+QLabel#cardSummary { color: #555; }
+QLabel#cardMeta { color: #777; }
+QLabel#wallTitle { font-size: 22px; font-weight: 700; }
+QLabel#wallSub { color: #555; }
+QLabel#shelfTitle { font-size: 16px; font-weight: 600; }
+QLabel#shelfSub { color: #666; }
+"""
+
+
+class LessonCard(QFrame):
+    """One lesson as a card. A click is the whole API: the wall decides what opening it means."""
+
+    clicked = Signal(str)
+
+    def __init__(self, lesson: Lesson, done: bool, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.lesson = lesson
+        self.setObjectName("lessonCard")
+        self.setFrameShape(QFrame.Shape.StyledPanel)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(150)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        self.lbl_title = QLabel(lesson.title[language()], self)
+        self.lbl_title.setObjectName("cardTitle")
+        self.lbl_title.setWordWrap(True)
+        self.lbl_summary = QLabel(lesson.summary[language()], self)
+        self.lbl_summary.setObjectName("cardSummary")
+        self.lbl_summary.setWordWrap(True)
+        self.lbl_meta = QLabel(self)
+        self.lbl_meta.setObjectName("cardMeta")
+        self.state = QLabel(self)
+        lay.addWidget(self.lbl_title)
+        lay.addWidget(self.lbl_summary, 1)
+        footer = QHBoxLayout()
+        footer.addWidget(self.lbl_meta)
+        footer.addStretch(1)
+        footer.addWidget(self.state)
+        lay.addLayout(footer)
+        self.done = done
+        self.retranslate()
+
+    def retranslate(self) -> None:
+        lang = language()
+        self.lbl_title.setText(self.lesson.title[lang])
+        self.lbl_summary.setText(self.lesson.summary[lang])
+        self.lbl_meta.setText(tr("lib.meta").format(level=tr(f"lib.level.{self.lesson.level}"),
+                                                   minutes=self.lesson.minutes, steps=len(self.lesson.steps)))
+        self.state.setText(tr("lib.done") if self.done else tr("lib.not_started"))
+        self.state.setStyleSheet("color: #1b7f3b;" if self.done else "color: #999;")
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.lesson.key)
+            return
+        super().mousePressEvent(event)
+
+
+class CardWall(QWidget):
+    """The home screen: every shelf, every lesson, and the two ways out of it."""
+
+    lessonChosen = Signal(str)
+    freeRequested = Signal()
+    languageChosen = Signal(str)
+
+    def __init__(self, progress: Progress, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.progress = progress
+        self.cards: dict[str, LessonCard] = {}
+        self.setStyleSheet(CARD_QSS)
+
+        self.lbl_title = QLabel(self)
+        self.lbl_title.setObjectName("wallTitle")
+        self.lbl_sub = QLabel(self)
+        self.lbl_sub.setObjectName("wallSub")
+        self.lbl_sub.setWordWrap(True)
+        self.cmb_language = QComboBox(self)
+        for name in LANGUAGES:
+            self.cmb_language.addItem(name, name)
+        self.cmb_language.setCurrentIndex(LANGUAGES.index(language()))
+        self.cmb_language.currentIndexChanged.connect(
+            lambda i: self.languageChosen.emit(str(self.cmb_language.itemData(i))))
+        self.btn_free = QPushButton(self)
+        self.btn_free.clicked.connect(self.freeRequested.emit)
+
+        header = QHBoxLayout()
+        head_col = QVBoxLayout()
+        head_col.addWidget(self.lbl_title)
+        head_col.addWidget(self.lbl_sub)
+        header.addLayout(head_col, 1)
+        header.addWidget(self.cmb_language, 0, Qt.AlignmentFlag.AlignTop)
+        header.addWidget(self.btn_free, 0, Qt.AlignmentFlag.AlignTop)
+
+        body = QWidget(self)
+        self.body_lay = QVBoxLayout(body)
+        self.body_lay.setContentsMargins(2, 2, 12, 2)
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(body)
+
+        self.lbl_progress = QLabel(self)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(26, 20, 26, 16)
+        lay.addLayout(header)
+        lay.addWidget(scroll, 1)
+        lay.addWidget(self.lbl_progress)
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Rebuild the shelves: a finished lesson changes one label, and rebuilding is cheap at four cards."""
+        while self.body_lay.count():
+            item = self.body_lay.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.deleteLater()
+        self.cards.clear()
+        for shelf in LIBRARY:
+            lbl = QLabel(shelf.title[language()], self)
+            lbl.setObjectName("shelfTitle")
+            sub = QLabel(shelf.summary[language()], self)
+            sub.setObjectName("shelfSub")
+            sub.setWordWrap(True)
+            self.body_lay.addWidget(lbl)
+            self.body_lay.addWidget(sub)
+            grid_host = QWidget(self)
+            grid = QGridLayout(grid_host)
+            grid.setContentsMargins(0, 6, 0, 14)
+            grid.setSpacing(12)
+            for i, lesson in enumerate(shelf.lessons):
+                card = LessonCard(lesson, self.progress.is_complete(lesson.key), grid_host)
+                card.clicked.connect(self.lessonChosen.emit)
+                self.cards[lesson.key] = card
+                grid.addWidget(card, i // 3, i % 3)
+            for col in range(3):
+                grid.setColumnStretch(col, 1)
+            self.body_lay.addWidget(grid_host)
+        self.body_lay.addStretch(1)
+        done = sum(1 for lesson in LESSONS if self.progress.is_complete(lesson.key))
+        self.lbl_progress.setText(tr("lib.progress").format(done=done, total=len(LESSONS)))
+        self.retranslate_labels()
+
+    def retranslate_labels(self) -> None:
+        self.lbl_title.setText(tr("lib.title"))
+        self.lbl_sub.setText(tr("lib.sub"))
+        self.btn_free.setText(tr("lib.free"))
+        for card in self.cards.values():
+            card.retranslate()
+
+    def retranslate(self) -> None:
+        self.refresh()
+
+
+class FreePage(QWidget):
+    """The full editor, unchanged, behind a way back to the wall."""
+
+    closed = Signal()
+
+    def __init__(self, case_key: str, lang: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.editor = MainWindow(case_key, lang)
+        header = QHBoxLayout()
+        self.btn_back = QPushButton(self)
+        self.btn_back.clicked.connect(self.closed.emit)
+        self.lbl_title = QLabel(self)
+        self.lbl_title.setStyleSheet("font-weight: 600;")
+        header.addWidget(self.btn_back)
+        header.addWidget(self.lbl_title)
+        header.addStretch(1)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addLayout(header)
+        lay.addWidget(self.editor, 1)
+        self.retranslate()
+
+    def retranslate(self) -> None:
+        self.btn_back.setText(tr("rail.back"))
+        self.lbl_title.setText(tr("lib.free_title"))
+        self.editor.retranslate()
+
+    def closeEvent(self, event) -> None:
+        self.editor.close()
+        super().closeEvent(event)
+
+
+class LibraryWindow(QMainWindow):
+    """The shell: the wall, whichever view is open, and the progress file that outlives both."""
+
+    def __init__(self, lang: str = "zh", progress: Progress | None = None, progress_path: Path | None = None,
+                 lesson: str | None = None, free: bool = False, case_key: str = "isolated_line"):
+        super().__init__()
+        set_language(lang)
+        self.progress = progress if progress is not None else load(progress_path)
+        self.progress_path = progress_path
+        self.stack = QStackedWidget(self)
+        self.setCentralWidget(self.stack)
+        self.wall = CardWall(self.progress, self)
+        self.wall.lessonChosen.connect(self.open_lesson)
+        self.wall.freeRequested.connect(lambda: self.open_free(case_key))
+        self.wall.languageChosen.connect(self.set_language_now)
+        self.stack.addWidget(self.wall)
+        self.page: LessonPage | FreePage | None = None
+        self.resize(1280, 820)
+        self.retranslate()
+        if lesson is not None:
+            self.open_lesson(lesson)
+        elif free:
+            self.open_free(case_key)
+
+    # ------------------------------------------------------------------ pages
+    def open_lesson(self, key: str) -> LessonPage:
+        """Open one lesson: a fresh window that builds only the panels this lesson lists."""
+        lesson = lesson_by_key(key)                       # KeyError for a typo, before anything is built
+        self._close_page()
+        page = LessonPage(lesson, language(), self.progress, self.progress.resume(key), self)
+        page.closed.connect(self.show_wall)
+        page.progressChanged.connect(self.save_progress)
+        self.page = page
+        self.stack.addWidget(page)
+        self.stack.setCurrentWidget(page)
+        self.retranslate()
+        return page
+
+    def open_free(self, case_key: str = "isolated_line") -> FreePage:
+        self._close_page()
+        page = FreePage(case_key, language(), self)
+        page.closed.connect(self.show_wall)
+        self.page = page
+        self.stack.addWidget(page)
+        self.stack.setCurrentWidget(page)
+        return page
+
+    def show_wall(self) -> None:
+        self._close_page()
+        self.wall.retranslate()                            # language and ticks may have changed while a page was open
+        self.stack.setCurrentWidget(self.wall)
+        self.retranslate()
+
+    def _close_page(self) -> None:
+        if self.page is None:
+            return
+        page, self.page = self.page, None
+        page.editor.close()                                # stop the worker thread before the page goes away
+        self.stack.removeWidget(page)
+        page.deleteLater()
+
+    # ------------------------------------------------------------------ state
+    def save_progress(self) -> None:
+        save(self.progress, self.progress_path)
+        self.wall.refresh()
+
+    def set_language_now(self, lang: str) -> None:
+        set_language(lang)
+        self.wall.retranslate()
+        if self.page is not None:
+            self.page.retranslate()
+        self.retranslate()
+
+    def retranslate(self) -> None:
+        if self.page is None:
+            self.setWindowTitle(tr("lib.title"))
+        else:
+            self.setWindowTitle(tr("app.title"))
