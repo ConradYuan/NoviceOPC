@@ -100,3 +100,6 @@ PANELS: tuple[PanelSpec, ...] = (
     PanelSpec("glossary", "tab.glossary", GlossaryPanel),
     PanelSpec("inspector", "dock.inspector", InspectorPanel, area=BOTTOM, wire=_wire_inspector),
 )
+
+# Every registered panel, in registry order: what the window builds when nobody asks for a subset (a lesson asks).
+DEFAULT_PANELS: tuple[str, ...] = tuple(spec.key for spec in PANELS)

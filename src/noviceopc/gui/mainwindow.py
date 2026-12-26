@@ -7,6 +7,7 @@ It also owns the layout: every layer of the file is kept here, and the engine's 
 user ticked for simulation. Which panels exist is not decided here -- see :data:`noviceopc.gui.panels.PANELS`."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any, cast
 
@@ -32,7 +33,7 @@ from ..kernel.geometry import Polygon, bbox_of, rectangle
 from ..kernel.opc.common import OPCOptions, OPCResult, ProcessModel
 from ..kernel.optics import Grid
 from ..kernel.resist import ConstantThreshold
-from ..preview import TIERS, PreviewEngine, Quality, layout_extent, recover_deltas
+from ..preview import TIERS, PreviewEngine, Quality, feedback_step, layout_extent, recover_deltas
 from ..process import (
     CASES,
     Case,
@@ -47,7 +48,7 @@ from ..process import (
     place_rules,
 )
 from ..process.layout_io import read_polygons, write_polygons
-from .canvas import MAX_BIAS, PreviewCanvas
+from .canvas import PreviewCanvas
 from .history import AssistState, History, Snapshot
 from .i18n import LANGUAGES, language, set_language, tr
 from .loader import Task, submit
@@ -65,10 +66,28 @@ from .panels.window import WindowPanel
 from .session import Prepared, Session
 
 Layer = tuple[int, int]
-AUTO_GAIN = 0.6            # ~ 1 / MEEF, the same gain the model-based OPC engine uses
 MAX_GRID_PIXELS = 250_000   # refuse layouts that would make the preview unusable
 MAX_DEFOCUS = 300.0         # what the Parameters tab can hold; a scan may ask for more than that
 MENU_KEYS = ("menu.file", "menu.edit", "menu.view", "menu.help")
+
+
+def panel_keys(panels: Sequence[str] | None) -> tuple[str, ...]:
+    """Which registered panels to build: all of them, or the subset a caller asks for.
+
+    A lesson names the components it needs (``params``, ``inspector``); the window builds those and nothing else, so a
+    beginner never meets the SRAF table. Unknown keys are refused rather than ignored -- a typo in a lesson would
+    otherwise show an empty tab and look like a bug in the lesson.
+
+    The order is the registry's, not the caller's: the tabs keep the order :data:`PANELS` declares, which is what
+    ``test_gui`` pins and what the process-window test's tab indices assume."""
+    known = tuple(spec.key for spec in PANELS)
+    if panels is None:
+        return known
+    missing = [key for key in panels if key not in known]
+    if missing:
+        raise ValueError(f"unknown panel(s) {', '.join(missing)}; have {', '.join(known)}")
+    wanted = set(panels)
+    return tuple(key for key in known if key in wanted)
 
 
 def _by_layer(polys: list[Polygon]) -> dict[Layer, list[Polygon]]:
@@ -79,9 +98,10 @@ def _by_layer(polys: list[Polygon]) -> dict[Layer, list[Polygon]]:
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, case_key: str = "isolated_line", lang: str = "zh"):
+    def __init__(self, case_key: str = "isolated_line", lang: str = "zh", panels: Sequence[str] | None = None):
         super().__init__()
         set_language(lang)
+        self.panel_keys = panel_keys(panels)       # what this window builds, in registry order
         self.case: Case | None = None
         self.polygons: dict[Layer, list[Polygon]] = {}     # every layer of the file, simulated or not
         self.visible: set[Layer] = set()
@@ -114,41 +134,51 @@ class MainWindow(QMainWindow):
         self.load_case(case_key)
 
     # ------------------------------------------------------------------ panels
+    def panel(self, key: str) -> Any:
+        """The panel built under `key`.
+
+        A view that loaded a subset (a lesson asks for `params` and `inspector` and nothing else) simply has no other
+        panels, and the window asks `"params" in self.panels` before touching one. Reaching for a panel that was never
+        built is a programming error, so it says what is there instead of raising a bare KeyError."""
+        if key not in self.panels:
+            raise AttributeError(f"panel {key!r} is not loaded in this view; have {', '.join(self.panels) or 'none'}")
+        return self.panels[key]
+
     @property
     def guide(self) -> GuidePanel:
-        return cast(GuidePanel, self.panels["guide"])
+        return cast(GuidePanel, self.panel("guide"))
 
     @property
     def params(self) -> ParamsPanel:
-        return cast(ParamsPanel, self.panels["params"])
+        return cast(ParamsPanel, self.panel("params"))
 
     @property
     def cases(self) -> CasesPanel:
-        return cast(CasesPanel, self.panels["cases"])
+        return cast(CasesPanel, self.panel("cases"))
 
     @property
     def layers(self) -> LayersPanel:
-        return cast(LayersPanel, self.panels["layers"])
+        return cast(LayersPanel, self.panel("layers"))
 
     @property
     def sraf(self) -> SrafPanel:
-        return cast(SrafPanel, self.panels["sraf"])
+        return cast(SrafPanel, self.panel("sraf"))
 
     @property
     def process_window(self) -> WindowPanel:
-        return cast(WindowPanel, self.panels["window"])
+        return cast(WindowPanel, self.panel("window"))
 
     @property
     def history_panel(self) -> HistoryPanel:
-        return cast(HistoryPanel, self.panels["history"])
+        return cast(HistoryPanel, self.panel("history"))
 
     @property
     def glossary(self) -> GlossaryPanel:
-        return cast(GlossaryPanel, self.panels["glossary"])
+        return cast(GlossaryPanel, self.panel("glossary"))
 
     @property
     def inspector(self) -> InspectorPanel:
-        return cast(InspectorPanel, self.panels["inspector"])
+        return cast(InspectorPanel, self.panel("inspector"))
 
     # ------------------------------------------------------------------ construction
     def _build_actions(self) -> None:
@@ -241,16 +271,19 @@ class MainWindow(QMainWindow):
         self._menus = [m_file, m_edit, m_view, m_help]
 
     def _build_dock(self) -> None:
-        """Build every registered panel and put it where its spec says. Nothing here names a panel.
+        """Build the registered panels this view asked for and put each where its spec says. Nothing here names a panel.
 
         The panels are kept in a plain dict and reached through the typed properties below: what a panel can do is
-        whatever its spec wired up, and the window only ever asks for `retranslate` and `set_interactive`."""
+        whatever its spec wired up, and the window only ever asks for `retranslate` and `set_interactive`. Which subset
+        exists is decided once, in :func:`panel_keys`, so a lesson can bring up only the components its steps use."""
         self.panels: dict[str, Any] = {}
         self.docks: dict[str, QDockWidget] = {}
         self._tab_specs: list[PanelSpec] = []
         self.tabs = QTabWidget(self)
         self.tabs.setMinimumWidth(440)      # the process-window charts need the width
         for spec in PANELS:
+            if spec.key not in self.panel_keys:
+                continue
             panel = spec.factory()
             self.panels[spec.key] = panel
             if spec.wire is not None:
@@ -260,8 +293,9 @@ class MainWindow(QMainWindow):
             else:
                 self._tab_specs.append(spec)
                 self.tabs.addTab(panel, "")
-        self.docks["side"] = self._dock(self.tabs, Qt.DockWidgetArea.RightDockWidgetArea)
-        self.docks["side"].setWindowTitle(tr("dock.side"))
+        if self._tab_specs:
+            self.docks["side"] = self._dock(self.tabs, Qt.DockWidgetArea.RightDockWidgetArea)
+            self.docks["side"].setWindowTitle(tr("dock.side"))
         for dock in self.docks.values():                 # every dock can be hidden and brought back from the View menu
             self._menus[2].addAction(dock.toggleViewAction())
         if "inspector" in self.docks:
@@ -372,7 +406,8 @@ class MainWindow(QMainWindow):
         if grid.nx * grid.ny > MAX_GRID_PIXELS:
             QMessageBox.warning(self, tr("param.node"),
                                 tr("msg.node_too_large").format(nx=grid.nx, ny=grid.ny, limit=MAX_GRID_PIXELS))
-            self.params.show_node(node_matching(self._eng().imager))
+            if "params" in self.panels:
+                self.params.show_node(node_matching(self._eng().imager))
             return
         self.session.apply_node(node, case, target, assists, self._quality(),
                                 tr("status.applying_node").format(name=node.title[language()]))
@@ -387,7 +422,8 @@ class MainWindow(QMainWindow):
             self.assists = set()                # a fresh case has no assist layers: every layer is a target
 
         self.canvas.set_engine(prepared.engine)
-        self.params.sync(prepared.engine)
+        if "params" in self.panels:
+            self.params.sync(prepared.engine)
         self._sync_layers()
         self._sync_window()
         self.canvas.render_now()
@@ -412,7 +448,8 @@ class MainWindow(QMainWindow):
                   self.act_fit):
             w.setEnabled(not busy)
         for spec in PANELS:
-            spec.lock(self.panels[spec.key], not busy)
+            if spec.key in self.panels:
+                spec.lock(self.panels[spec.key], not busy)
         if busy:
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             self.statusBar().showMessage(what or "")
@@ -431,12 +468,14 @@ class MainWindow(QMainWindow):
 
     def _sync_window(self) -> None:
         """Tell the process-window tab what to scan: the target layers, printed with the assist layers in the mask."""
-        self.process_window.set_inputs(self._recipe(), self._target(), self._assists())
+        if "window" in self.panels:
+            self.process_window.set_inputs(self._recipe(), self._target(), self._assists())
 
     def _sync_layers(self) -> None:
         """Push the layout, its visibility and its simulation set out to the canvas and the Layers tab."""
         self.canvas.set_layers(self.polygons, self.visible)
-        self.layers.set_layers(self.polygons, self.visible, self.simulated, self.assists)
+        if "layers" in self.panels:
+            self.layers.set_layers(self.polygons, self.visible, self.simulated, self.assists)
 
     def place_assists(self, rules: list[SrafRule] | None = None) -> None:
         """Place all SRAF rules from the SRAF tab beside the target, off the GUI thread.
@@ -609,11 +648,15 @@ class MainWindow(QMainWindow):
         return True
 
     def on_visibility(self) -> None:
+        if "layers" not in self.panels:          # nothing emits this without the Layers tab, but the guard keeps the
+            return                               # window honest about owning the layout rather than the panel
         self.visible = self.layers.visible()
         self.canvas.set_visible(self.visible)
 
     def on_simulation(self) -> None:
         """A layer was moved between target and assist (the panel keeps the two exclusive)."""
+        if "layers" not in self.panels:
+            return
         target, assists = self.layers.simulated(), self.layers.assists()
         if not target:
             # Nothing to print, and the engine cannot be built for an empty target. Say so in the status bar rather
@@ -655,6 +698,8 @@ class MainWindow(QMainWindow):
             self.apply_node(node_by_key(key))
 
     def on_optics_edited(self) -> None:
+        if "params" not in self.panels:          # the Parameters tab is the only source of this edit
+            return
         eng = self._eng()
         before = Optics.of(eng.imager)
         after = self.params.optics()
@@ -674,6 +719,8 @@ class MainWindow(QMainWindow):
         self.canvas.request_render()
 
     def reanchor(self) -> None:
+        if "params" not in self.panels:
+            return
         self.params.cancel_reanchor()
         self.statusBar().showMessage(tr("param.anchoring"))
         value = self._recipe().threshold()
@@ -689,7 +736,8 @@ class MainWindow(QMainWindow):
         Only the focus is applied. The threshold is anchored at nominal focus (see `Recipe.threshold`), so the canvas
         prints with the same resist threshold the Bossung curve was measured with at that defocus. Dose is not applied:
         the scan models it as threshold / dose, which the parameter form does not express."""
-        self.params.sp_defocus.setValue(float(np.clip(defocus_nm, -MAX_DEFOCUS, MAX_DEFOCUS)))
+        if "params" in self.panels:
+            self.params.sp_defocus.setValue(float(np.clip(defocus_nm, -MAX_DEFOCUS, MAX_DEFOCUS)))
         self.statusBar().showMessage(tr("msg.defocus_applied").format(defocus=defocus_nm, dose=dose), 5000)
 
     def _on_quality(self) -> None:
@@ -797,7 +845,8 @@ class MainWindow(QMainWindow):
         self._sync_history()
 
     def _sync_history(self) -> None:
-        self.history_panel.set_history(self.history, self._ghost_index)
+        if "history" in self.panels:
+            self.history_panel.set_history(self.history, self._ghost_index)
         self.act_undo.setEnabled(self.history.can_undo and not self.busy)
         self.act_redo.setEnabled(self.history.can_redo and not self.busy)
 
@@ -808,11 +857,13 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ guide actions
     def do_step(self, kind: str) -> None:
         if kind == "params":
-            self.tabs.setCurrentWidget(self.params)
+            if "params" in self.panels:
+                self.tabs.setCurrentWidget(self.params)
         elif kind.startswith("case:"):
             self.load_case(kind[5:])
         elif kind.startswith("threshold:"):
-            self.params.set_threshold(self.params.threshold() + float(kind.split(":")[1]))
+            if "params" in self.panels:
+                self.params.set_threshold(self.params.threshold() + float(kind.split(":")[1]))
         elif kind == "select:worst":
             self.select_worst()
         elif kind == "auto":
@@ -829,6 +880,8 @@ class MainWindow(QMainWindow):
 
     def show_term(self, key: str) -> None:
         """Open the glossary at one term, for a view that mentions it."""
+        if "glossary" not in self.panels:
+            return
         self.tabs.setCurrentWidget(self.glossary)
         self.glossary.show_term(key)
 
@@ -859,7 +912,7 @@ class MainWindow(QMainWindow):
         if eng.fixed_mask is not None:
             self.statusBar().showMessage(tr("msg.opc_locked"), 6000)
             return
-        eng.deltas = np.clip(eng.deltas - AUTO_GAIN * frame.epe, -MAX_BIAS, MAX_BIAS)
+        eng.deltas = feedback_step(eng.deltas, frame.epe)
         self.canvas.request_render()
         self.commit(tr("hist.auto"))
 
@@ -976,7 +1029,8 @@ class MainWindow(QMainWindow):
         if not self._set_target(polys):
             return
         # The busiest layer is simulated by default; everything else is there to be ticked in the Layers tab.
-        self.tabs.setCurrentWidget(self.layers)
+        if "layers" in self.panels:
+            self.tabs.setCurrentWidget(self.layers)
 
     def save_mask(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, tr("action.save_mask"), "mask.gds", "GDSII (*.gds)")
@@ -1007,11 +1061,13 @@ class MainWindow(QMainWindow):
     def _on_frame(self, frame) -> None:
         self.lbl_frame.setText(tr("status.frame").format(ms=frame.seconds * 1e3))
         self._update_status()
-        self.inspector.set_context(self.canvas.engine, frame, self.canvas.selected)
+        if "inspector" in self.panels:
+            self.inspector.set_context(self.canvas.engine, frame, self.canvas.selected)
 
     def _on_selection(self, _index: int | None) -> None:
         self._update_status()
-        self.inspector.set_context(self.canvas.engine, self.canvas.frame, self.canvas.selected)
+        if "inspector" in self.panels:
+            self.inspector.set_context(self.canvas.engine, self.canvas.frame, self.canvas.selected)
 
     def _update_status(self) -> None:
         eng, frame = self.canvas.engine, self.canvas.frame
