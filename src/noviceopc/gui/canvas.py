@@ -143,6 +143,11 @@ class PreviewCanvas(QWidget):
         if self.engine is not None and not self._timer.isActive():
             self._timer.start()
 
+    @property
+    def rendering(self) -> bool:
+        """True while a requested render is still waiting for the event loop (a lesson rail waits for this)."""
+        return self._timer.isActive()
+
     def render_now(self) -> None:
         if self.engine is not None:
             self._render()

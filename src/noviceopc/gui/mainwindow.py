@@ -33,7 +33,7 @@ from ..kernel.geometry import Polygon, bbox_of, rectangle
 from ..kernel.opc.common import OPCOptions, OPCResult, ProcessModel
 from ..kernel.optics import Grid
 from ..kernel.resist import ConstantThreshold
-from ..preview import TIERS, PreviewEngine, Quality, feedback_step, layout_extent, recover_deltas
+from ..preview import MAX_BIAS, TIERS, PreviewEngine, Quality, feedback_step, layout_extent, recover_deltas
 from ..process import (
     CASES,
     Case,
@@ -98,10 +98,12 @@ def _by_layer(polys: list[Polygon]) -> dict[Layer, list[Polygon]]:
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, case_key: str = "isolated_line", lang: str = "zh", panels: Sequence[str] | None = None):
+    def __init__(self, case_key: str = "isolated_line", lang: str = "zh", panels: Sequence[str] | None = None,
+                 node: str | None = None):
         super().__init__()
         set_language(lang)
         self.panel_keys = panel_keys(panels)       # what this window builds, in registry order
+        self._pending_node = node                  # applied once the case is on screen: a lesson may pin a scanner
         self.case: Case | None = None
         self.polygons: dict[Layer, list[Polygon]] = {}     # every layer of the file, simulated or not
         self.visible: set[Layer] = set()
@@ -428,6 +430,9 @@ class MainWindow(QMainWindow):
         self._sync_window()
         self.canvas.render_now()
         self._reset_history(prepared.case.title[language()] if prepared.case is not None else tr("hist.start"))
+        if prepared.case is not None and self._pending_node is not None:
+            pending, self._pending_node = self._pending_node, None
+            self.apply_node(node_by_key(pending))       # a lesson that pins a scanner asks once, here
         if prepared.case is not None:
             self.session.prewarm([c.recipe for c in CASES])
 
@@ -854,20 +859,86 @@ class MainWindow(QMainWindow):
         index = self.canvas.selected
         self.commit(tr("hist.drag" if kind == "drag" else "hist.nudge").format(i=index))
 
-    # ------------------------------------------------------------------ guide actions
+    # ------------------------------------------------------------------ guided actions
     def do_step(self, kind: str) -> None:
-        if kind == "params":
-            if "params" in self.panels:
-                self.tabs.setCurrentWidget(self.params)
-        elif kind.startswith("case:"):
-            self.load_case(kind[5:])
-        elif kind.startswith("threshold:"):
-            if "params" in self.panels:
-                self.params.set_threshold(self.params.threshold() + float(kind.split(":")[1]))
-        elif kind == "select:worst":
+        """Perform one guided action, named by the same strings the guide buttons and a lesson rail use.
+
+        The grammar is the lesson one (:data:`noviceopc.lessons.runner.ACTIONS`), so a step's `action` string can be
+        handed straight in; `params` and `select:worst` are the guide's older names and still mean what they did. A verb
+        a view cannot honour (a panel it did not load) is skipped quietly: the step then relies on its check, which is
+        what the learner sees anyway."""
+        verb, _, arg = kind.partition(":")
+        if verb == "observe":
+            return
+        if verb == "params":
+            self.show_panel("params")
+        elif verb == "show":
+            self.show_panel(arg)
+        elif verb == "case" and arg:
+            self.load_case(arg)
+        elif verb == "node" and arg:
+            self.apply_node(node_by_key(arg))
+        elif verb == "threshold" and arg:
+            self.nudge_threshold(float(arg))
+        elif verb == "drag" and arg:
+            self.drag_worst(arg)
+        elif verb == "auto":
+            self.auto_steps(int(arg) if arg else 1)
+        elif verb == "reset":
+            self.reset_corrections()
+        elif verb == "select" and arg == "worst":
             self.select_worst()
-        elif kind == "auto":
-            self.auto_step()
+
+    def show_panel(self, key: str) -> None:
+        """Bring one loaded panel forward: a tab to the front, a dock raised; a panel not loaded is unchanged."""
+        if key not in self.panels:
+            return
+        if key in self.docks and key != "side":
+            self.docks[key].show()
+            self.docks[key].raise_()
+            return
+        if "side" in self.docks:
+            self.docks["side"].show()
+        self.tabs.setCurrentWidget(self.panels[key])
+
+    def threshold(self) -> float:
+        """The resist threshold the engine is printing at."""
+        return float(cast(ConstantThreshold, self._eng().pm.resist).threshold)
+
+    def base_threshold(self) -> float:
+        """The threshold the optics on screen anchor at: what a lesson's `threshold:raised` is measured against."""
+        return float(self._recipe().threshold())
+
+    def nudge_threshold(self, delta: float) -> None:
+        """Move the resist threshold by `delta`, through the form when it exists so the readout follows."""
+        if "params" in self.panels:
+            self.params.set_threshold(self.params.threshold() + delta)
+            return
+        eng = self._eng()
+        eng.set_resist(ConstantThreshold(self.threshold() + delta))
+        self.canvas.request_render()
+        self.commit(tr("hist.threshold"))
+
+    def drag_worst(self, arg: str) -> None:
+        """Push the fragment with the largest |EPE| by `arg`'s nm, in the direction that cancels its error."""
+        where, _, distance = arg.partition(":")
+        if where != "worst" or not distance:
+            raise ValueError(f"the drag action is written drag:worst:<nm>, not drag:{arg}")
+        frame = self.canvas.frame
+        if frame is None or not len(frame.epe):
+            return
+        if self._eng().fixed_mask is not None:
+            self.statusBar().showMessage(tr("msg.opc_locked"), 6000)
+            return
+        index = int(np.argmax(np.abs(frame.epe)))
+        sign = 1.0 if frame.epe[index] >= 0 else -1.0        # positive EPE = printed too large: the edge comes in
+        deltas = np.array(self._eng().deltas, dtype=float)
+        deltas[index] = float(np.clip(deltas[index] - sign * float(distance), -MAX_BIAS, MAX_BIAS))
+        self._eng().deltas = deltas
+        self.canvas.selected = index
+        self.canvas.selectionChanged.emit(index)
+        self.canvas.request_render()
+        self.commit(tr("hist.drag").format(i=index))
 
     def select_worst(self) -> None:
         """Pick the fragment with the largest placement error -- the one worth looking at first."""
@@ -914,6 +985,23 @@ class MainWindow(QMainWindow):
             return
         eng.deltas = feedback_step(eng.deltas, frame.epe)
         self.canvas.request_render()
+        self.commit(tr("hist.auto"))
+
+    def auto_steps(self, count: int = 1) -> None:
+        """`count` feedback iterations as one history step. Each round renders, so the next one sees its own error
+        instead of the frame from before the first."""
+        eng, frame = self._eng(), self.canvas.frame
+        if frame is None:
+            return
+        if eng.fixed_mask is not None:
+            self.statusBar().showMessage(tr("msg.opc_locked"), 6000)
+            return
+        for _ in range(max(1, count)):
+            current = self.canvas.frame
+            if current is None:
+                return
+            eng.deltas = feedback_step(eng.deltas, current.epe)
+            self.canvas.render_now()
         self.commit(tr("hist.auto"))
 
     # ------------------------------------------------------------------ automatic OPC

@@ -44,15 +44,31 @@ _SPEC = re.compile(r"^(?P<name>[a-z][a-z_.]*)(?:(?P<op><=|>=|<|>)(?P<value>[-+]?
 
 
 class State(Protocol):
-    """What a check can see. :class:`noviceopc.lessons.runner.LessonState` implements it."""
+    """What a check can see. :class:`noviceopc.lessons.runner.LessonState` and the GUI's window adapter implement it.
 
-    case_key: str
-    node_key: str | None
-    engine: PreviewEngine
-    frame: Frame
-    threshold: float
-    base_threshold: float
-    baseline_rms: float
+    These are read-only properties, not variables, so a view can compute them from whatever it shows instead of
+    keeping a parallel copy of the engine state."""
+
+    @property
+    def case_key(self) -> str: ...
+
+    @property
+    def node_key(self) -> str | None: ...
+
+    @property
+    def engine(self) -> PreviewEngine: ...
+
+    @property
+    def frame(self) -> Frame: ...
+
+    @property
+    def threshold(self) -> float: ...
+
+    @property
+    def base_threshold(self) -> float: ...
+
+    @property
+    def baseline_rms(self) -> float: ...
 
 
 @dataclass(frozen=True)
