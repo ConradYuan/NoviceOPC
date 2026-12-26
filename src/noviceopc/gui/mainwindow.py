@@ -50,7 +50,7 @@ from ..process import (
 )
 from ..process.layout_io import read_polygons, write_polygons
 from .canvas import PreviewCanvas
-from .history import AssistState, History, Snapshot
+from .history import AssistState, History, Snapshot, StepLabel, step_label, step_title
 from .i18n import LANGUAGE_LABELS, LANGUAGES, language, set_language, tr
 from .loader import Task, submit
 from .opc_dialog import AutoOpcDialog
@@ -462,7 +462,8 @@ class MainWindow(QMainWindow):
         self._sync_layers()
         self._sync_window()
         self.canvas.render_now()
-        self._reset_history(prepared.case.title[language()] if prepared.case is not None else tr("hist.start"))
+        self._reset_history(step_title(prepared.case.title) if prepared.case is not None
+                            else step_label("hist.start"))
         if prepared.case is not None and self._lesson_node is not None:
             self.apply_node(node_by_key(self._lesson_node))   # a lesson that pins a scanner gets it back on every load
         if prepared.case is not None:
@@ -681,7 +682,7 @@ class MainWindow(QMainWindow):
         self._sync_layers()
         self._sync_window()
         self.canvas.render_now()
-        self._reset_history(tr("hist.start"))
+        self._reset_history(step_label("hist.start"))
         return True
 
     def on_visibility(self) -> None:
@@ -786,7 +787,7 @@ class MainWindow(QMainWindow):
         self.retranslate()
 
     # ------------------------------------------------------------------ history, undo and comparison
-    def _snapshot(self, label: str) -> Snapshot | None:
+    def _snapshot(self, label: StepLabel) -> Snapshot | None:
         eng, frame = self.canvas.engine, self.canvas.frame
         if eng is None or frame is None:
             return None
@@ -797,7 +798,7 @@ class MainWindow(QMainWindow):
         return Snapshot(label, np.array(eng.deltas, dtype=float), rms, worst, mask=mask,
                         assists=self._assist_state())
 
-    def commit(self, label: str) -> None:
+    def commit(self, label: StepLabel) -> None:
         """Record the mask as it is now. Renders first, so the EPE on the step is the number the user is looking at."""
         if self.canvas.engine is None or self.busy:
             return
@@ -808,7 +809,7 @@ class MainWindow(QMainWindow):
             self._age_ghost(self.history.trimmed - trimmed)
             self._sync_history()
 
-    def _reset_history(self, label: str) -> None:
+    def _reset_history(self, label: StepLabel) -> None:
         """A new layout has no history of its own, and nothing earlier can be compared against it."""
         snapshot = self._snapshot(label)
         if snapshot is None:
@@ -889,7 +890,7 @@ class MainWindow(QMainWindow):
 
     def _on_correction(self, kind: str) -> None:
         index = self.canvas.selected
-        self.commit(tr("hist.drag" if kind == "drag" else "hist.nudge").format(i=index))
+        self.commit(step_label("hist.drag" if kind == "drag" else "hist.nudge", i=index))
 
     # ------------------------------------------------------------------ guided actions
     def do_step(self, kind: str) -> None:
@@ -978,7 +979,7 @@ class MainWindow(QMainWindow):
         self.canvas.selected = index
         self.canvas.selectionChanged.emit(index)
         self.canvas.request_render()
-        self.commit(tr("hist.drag").format(i=index))
+        self.commit(step_label("hist.drag", i=index))
 
     def select_worst(self) -> None:
         """Pick the fragment with the largest placement error -- the one worth looking at first."""
@@ -1013,7 +1014,7 @@ class MainWindow(QMainWindow):
             self.canvas.selected = None
             self.canvas.selectionChanged.emit(None)
         self.canvas.request_render()
-        self.commit(tr("hist.reset"))
+        self.commit(step_label("hist.reset"))
 
     def auto_step(self) -> None:
         """One EPE-feedback iteration on every fragment: move the mask edge against the placement error."""
@@ -1025,7 +1026,7 @@ class MainWindow(QMainWindow):
             return
         eng.deltas = feedback_step(eng.deltas, frame.epe)
         self.canvas.request_render()
-        self.commit(tr("hist.auto"))
+        self.commit(step_label("hist.auto"))
 
     def auto_steps(self, count: int = 1) -> None:
         """`count` feedback iterations as one history step. Each round renders, so the next one sees its own error
@@ -1042,7 +1043,7 @@ class MainWindow(QMainWindow):
                 return
             eng.deltas = feedback_step(eng.deltas, current.epe)
             self.canvas.render_now()
-        self.commit(tr("hist.auto"))
+        self.commit(step_label("hist.auto"))
 
     # ------------------------------------------------------------------ automatic OPC
     def _opc_model(self) -> ProcessModel:
@@ -1134,7 +1135,7 @@ class MainWindow(QMainWindow):
         self._sync_layers()
         self._sync_window()
         self.canvas.render_now()
-        self.commit(tr("hist.opc").format(stage=stage))
+        self.commit(step_label("hist.opc", stage=stage))
         frame = self.canvas.frame
         rms = float(np.sqrt(np.mean(frame.epe ** 2))) if frame is not None and len(frame.epe) else 0.0
         iters = max((int(entry.get("iter", 0)) for entry in result.log), default=0)

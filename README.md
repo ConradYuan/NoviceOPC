@@ -341,7 +341,7 @@ theme.apply(app)          # Fusion 基样式 + 调色板 + 字体 + 样式表，
 
 已完成：课程数据模型与校验、`check` 的语法与求值、无头 `LessonRun`、`noviceopc lesson` 子命令与 JSON 报告、面板子集加载、`Step.action` 全部接到 `MainWindow.do_step`（含 `node:`、`drag:worst:N`、`show:<panel>`）、课程卡片墙 + 课程页 + 步骤栏、进度持久化，`noviceopc gui` 默认进课程库、`--free` / `--case` / `--panels` 保留原单窗口模式，以及统一主题（配色、字号、控件 role）。
 
-没做：步骤里嵌图（现在只有文字与 hint）、课内小测（先答对再放行）、把课程进度导出成报告，以及卡片墙在很窄窗口（< 1100 px）下的列数自适应——现在最多三列，再窄卡片会挤——见 [`ROADMAP.md`](ROADMAP.md)。
+没做：步骤里嵌图（现在只有文字与 hint）、课内小测（先答对再放行）、把课程进度导出成报告，见 [`ROADMAP.md`](ROADMAP.md)。卡片墙按可用宽度在 3 / 2 / 1 列之间重排（单卡最窄 300 px），窗口再窄也不会把卡片挤成一列字。
 
 ## 物理模型
 

@@ -34,6 +34,12 @@ from .i18n import LANGUAGE_LABELS, LANGUAGES, language, set_language, tr
 from .lessonview import LessonPage
 from .mainwindow import MainWindow
 
+CARD_MIN_WIDTH = 300        # narrower than this and a card's summary wraps into a column of single words
+CARD_GAP = 14               # the shelf grid's spacing, in both directions
+WALL_MARGIN = 56            # the wall's own left + right margin (28 + 28)
+BODY_MARGIN = 14            # the scrolling body's left + right margin (2 + 12)
+MAX_COLUMNS = 3             # a fourth card would only make each one narrower
+
 
 class LessonCard(QFrame):
     """One lesson as a card. A click is the whole API: the wall decides what opening it means."""
@@ -85,6 +91,15 @@ class LessonCard(QFrame):
         super().mousePressEvent(event)
 
 
+class _Shelf:
+    """One grid of cards, and the column count it is drawn in -- so a resize knows whether there is anything to redo."""
+
+    def __init__(self, grid: QGridLayout, cards: list[LessonCard]) -> None:
+        self.grid = grid
+        self.cards = cards
+        self.cols = 0
+
+
 class CardWall(QWidget):
     """The home screen: every shelf, every lesson, and the two ways out of it."""
 
@@ -97,6 +112,7 @@ class CardWall(QWidget):
         self.setObjectName("cardWall")
         self.progress = progress
         self.cards: dict[str, LessonCard] = {}
+        self._shelves: list[_Shelf] = []
 
         self.lbl_title = QLabel(self)
         theme.set_role(self.lbl_title, "wallTitle")
@@ -131,6 +147,7 @@ class CardWall(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(body)
+        self.scroll_area = scroll
 
         self.lbl_progress = QLabel(self)
         theme.set_role(self.lbl_progress, "muted")
@@ -150,6 +167,7 @@ class CardWall(QWidget):
             if widget is not None:
                 widget.deleteLater()
         self.cards.clear()
+        self._shelves.clear()
         for shelf in LIBRARY:
             lbl = QLabel(shelf.title[language()], self)
             theme.set_role(lbl, "shelfTitle")
@@ -162,20 +180,52 @@ class CardWall(QWidget):
             grid_host = QWidget(self)
             grid = QGridLayout(grid_host)
             grid.setContentsMargins(0, 10, 0, 8)
-            grid.setSpacing(14)
-            cols = min(3, len(shelf.lessons))         # a two-lesson shelf fills the width instead of leaving a hole
-            for i, lesson in enumerate(shelf.lessons):
+            grid.setSpacing(CARD_GAP)
+            cards = []
+            for lesson in shelf.lessons:
                 card = LessonCard(lesson, self.progress.is_complete(lesson.key), grid_host)
                 card.clicked.connect(self.lessonChosen.emit)
                 self.cards[lesson.key] = card
-                grid.addWidget(card, i // cols, i % cols)
-            for col in range(cols):
-                grid.setColumnStretch(col, 1)
+                cards.append(card)
+            self._shelves.append(_Shelf(grid, cards))
             self.body_lay.addWidget(grid_host)
         self.body_lay.addStretch(1)
+        self._place()                              # 0 columns above, so the first pass always draws them
         done = sum(1 for lesson in LESSONS if self.progress.is_complete(lesson.key))
         self.lbl_progress.setText(tr("lib.progress").format(done=done, total=len(LESSONS)))
         self.retranslate_labels()
+
+    # ------------------------------------------------------------------ columns follow the window
+    def _room_width(self) -> int:
+        """How much width a shelf grid can use, before its own gaps."""
+        view = self.scroll_area.viewport()
+        if self.isVisible() and view.width() > 40:      # a scroll area that was never shown reports a token width
+            return view.width() - BODY_MARGIN
+        return self.width() - WALL_MARGIN - BODY_MARGIN
+
+    def columns(self, n_cards: int) -> int:
+        """As many columns as fit at CARD_MIN_WIDTH, never more cards than there are, never more than three."""
+        room = self._room_width()
+        fit = (room + CARD_GAP) // (CARD_MIN_WIDTH + CARD_GAP)
+        return max(1, min(MAX_COLUMNS, n_cards, fit))
+
+    def _place(self) -> None:
+        """Lay each shelf out again when the width it has now asks for a different number of columns."""
+        for shelf in self._shelves:
+            cols = self.columns(len(shelf.cards))
+            if cols == shelf.cols:
+                continue
+            shelf.cols = cols
+            for card in shelf.cards:
+                shelf.grid.removeWidget(card)
+            for i, card in enumerate(shelf.cards):
+                shelf.grid.addWidget(card, i // cols, i % cols)
+            for col in range(MAX_COLUMNS):          # a column that is no longer used must not keep its share
+                shelf.grid.setColumnStretch(col, 1 if col < cols else 0)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._place()
 
     def retranslate_labels(self) -> None:
         self.lbl_title.setText(tr("lib.title"))

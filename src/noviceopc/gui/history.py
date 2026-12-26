@@ -5,16 +5,48 @@ to is the engine's, and the window clears the history whenever it builds a new o
 what makes "undo" mean the same thing as "drag that edge back"."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.typing import NDArray
 
 from ..kernel.geometry import Polygon
+from .i18n import language, tr
 
 Layer = tuple[int, int]
 AssistLayer = tuple[Layer, tuple[Polygon, ...], bool]      # (layer key, polygons, drawn)
 AssistState = tuple[AssistLayer, ...]                     # sorted by layer key
+
+
+@dataclass(frozen=True)
+class StepLabel:
+    """What a step did, kept as the pieces rather than as a finished sentence.
+
+    A snapshot outlives the language switch that follows it, so a stored "线端" would leave one Chinese row in an
+    English table. `key` is an i18n key formatted with `args`; `texts` is text that is already written in each
+    language (a case title belongs to the library, not to the translator)."""
+
+    key: str = ""
+    args: tuple[tuple[str, object], ...] = ()
+    texts: tuple[tuple[str, str], ...] = ()
+
+    def render(self) -> str:
+        """The caption in the language on screen right now."""
+        if self.key:
+            return tr(self.key).format(**dict(self.args)) if self.args else tr(self.key)
+        texts = dict(self.texts)
+        return texts.get(language()) or texts.get("zh") or next(iter(texts.values()), "")
+
+
+def step_label(key: str, **args: object) -> StepLabel:
+    """A caption the translator owns: `step_label("hist.drag", i=3)`."""
+    return StepLabel(key=key, args=tuple(args.items()))
+
+
+def step_title(titles: Mapping[str, str]) -> StepLabel:
+    """A caption already written per language -- a case title, picked by the language on screen."""
+    return StepLabel(texts=tuple(titles.items()))
 
 
 @dataclass(frozen=True)
@@ -25,7 +57,7 @@ class Snapshot:
     hammerheads, inverse OPC): the engine draws `mask + assists` and the shifts are ignored. `assists` records the
     assist layers at that step so undo / redo restores them together with the main mask."""
 
-    label: str
+    label: StepLabel
     deltas: NDArray[np.float64]
     epe_rms: float
     epe_max: float

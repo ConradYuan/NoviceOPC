@@ -169,7 +169,7 @@ def test_apply_auto_opc_writes_deltas_a_history_step_undo_and_ghost(win):
 
     assert len(win.history) == 2 and win.history.index == 1
     snapshot = win.history.current
-    assert snapshot.label == "自动 OPC（model）"
+    assert snapshot.label.render() == "自动 OPC（model）"
     assert snapshot.epe_rms < rms0 and snapshot.mask is None and snapshot.assists == ()
     assert "已应用" in win.statusBar().currentMessage()
 
@@ -192,7 +192,7 @@ def test_apply_auto_opc_puts_serifs_into_a_fixed_mask_and_locks_dragging(win):
 
     assert win._apply_auto_opc(result, options) is True
     assert eng.fixed_mask is not None and len(eng.fixed_mask) == len(result.polygons)
-    assert win.history.current.mask is not None and win.history.current.label == "自动 OPC（rule）"
+    assert win.history.current.mask is not None and win.history.current.label.render() == "自动 OPC（rule）"
     assert win.canvas._pick(QPointF(win.canvas.width() / 2, win.canvas.height() / 2)) is None
     assert win.canvas.grab().width() > 0
 
@@ -260,8 +260,8 @@ def test_window_auto_opc_action_wires_the_dialog_result(win, monkeypatch):
     win.auto_opc()
     assert seen["initial"] is None and seen["has_assists"] is False
     assert win._opc_options is options and win._opc_config_path == "opc.json"
-    assert win.history.current.label == "自动 OPC（model）"
+    assert win.history.current.label.render() == "自动 OPC（model）"
 
     monkeypatch.setattr(mw, "AutoOpcDialog", lambda *a, **k: _Dialog(*a, **k))
     win.auto_opc()                                            # a second open sees the last settings and config path
-    assert seen["config_path"] == "opc.json" and win.history.current.label == "自动 OPC（model）"
+    assert seen["config_path"] == "opc.json" and win.history.current.label.render() == "自动 OPC（model）"

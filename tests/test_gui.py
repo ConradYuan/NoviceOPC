@@ -152,6 +152,15 @@ def test_language_switch_retranslates(win):
     assert win.lbl_frame.text().startswith("frame ")                 # a read-out no new frame writes follows too
 
 
+def test_a_language_switch_retranslates_the_history_labels(win):
+    """The action column used to keep the words it was built with: one Chinese row in an English table."""
+    table = win.history_panel.table
+    assert table.item(0, 1).text() == win.case.title["zh"] == "孤立线"
+    win.cmb_language.setCurrentIndex(1)
+    assert table.item(0, 1).text() == "Isolated line"                # rendered from the title, not stored as text
+    assert table.horizontalHeaderItem(1).text() == "action"
+
+
 def test_switching_case_announces_the_load_and_then_shows_it(win):
     win.load_case("dense_lines")
     assert win.busy and win.progress.isVisibleTo(win)

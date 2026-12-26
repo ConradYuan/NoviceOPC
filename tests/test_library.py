@@ -88,6 +88,29 @@ def test_the_wall_lists_every_lesson(shell):
     assert not any(card.done for card in shell.wall.cards.values())
 
 
+def test_the_wall_drops_columns_when_the_window_narrows(shell):
+    """Three cards at 1280 px, then two, then one -- instead of squeezing every card below its readable width."""
+    wall = shell.wall
+    wall.resize(1280, 820)
+    assert wall.columns(3) == 3 and wall.columns(2) == 2     # never more columns than there are cards
+    wall.resize(900, 820)
+    assert wall.columns(3) == 2
+    wall.resize(620, 820)
+    assert wall.columns(3) == 1
+
+
+def test_a_narrower_window_stacks_the_cards(shell):
+    """The shelves follow the width: the same two cards sit side by side at 1280 px and one above the other at 620."""
+    wall = shell.wall
+    shelf = wall._shelves[0]
+    wall.resize(1280, 820)
+    wall._place()                       # a hidden window gets its resize event on show, so the test drives the pass
+    assert shelf.cols == 2 and shelf.grid.getItemPosition(shelf.grid.indexOf(shelf.cards[1]))[:2] == (0, 1)
+    wall.resize(620, 820)
+    wall._place()
+    assert shelf.cols == 1 and shelf.grid.getItemPosition(shelf.grid.indexOf(shelf.cards[1]))[:2] == (1, 0)
+
+
 def test_opening_a_card_loads_only_that_lessons_panels(shell):
     from noviceopc.gui.lessonview import LessonPage
 

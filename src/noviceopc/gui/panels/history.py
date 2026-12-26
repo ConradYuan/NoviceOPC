@@ -154,7 +154,7 @@ class HistoryPanel(QWidget):
         self.table.blockSignals(True)
         self.table.setRowCount(len(self.entries))
         for row, snapshot in enumerate(self.entries):
-            cells = (str(row), snapshot.label, f"{snapshot.epe_rms:.2f}", f"{snapshot.epe_max:.2f}")
+            cells = (str(row), snapshot.label.render(), f"{snapshot.epe_rms:.2f}", f"{snapshot.epe_max:.2f}")
             for column, value in enumerate(cells):
                 item = QTableWidgetItem(value)
                 item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
@@ -187,12 +187,20 @@ class HistoryPanel(QWidget):
                                else tr("hist.ghost_none"))
 
     # ------------------------------------------------------------------ text
+    def _relabel(self) -> None:
+        """Re-render the action column from the snapshots, which hold the pieces rather than the sentence."""
+        for row, snapshot in enumerate(self.entries):
+            item = self.table.item(row, 1)
+            if item is not None:
+                item.setText(snapshot.label.render())
+
     def retranslate(self) -> None:
         self.lbl_hint.setText(tr("hist.hint"))
         self.btn_undo.setText(tr("hist.undo"))
         self.btn_redo.setText(tr("hist.redo"))
         self.btn_restore.setText(tr("hist.restore"))
         self.table.setHorizontalHeaderLabels([tr(f"hist.col.{name}") for name in COLUMNS])
+        self._relabel()
         self._sync_ghost_label()
         self._sync_buttons()
         self.curve.update()
