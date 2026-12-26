@@ -2,8 +2,9 @@
 
 > 状态：**0.2.0**（2026-12-15）。主线是「输入 → 修正 → 验证 → 输出」的闭环：拖边实时预览、五个案例、
 > 十个工艺节点、七个页签的界面（向导 / 参数 / 案例 / 图层 / 工艺窗口 / 实验记录 / 术语）与画布下方的联动检查器、
-> SRAF、命令行 `opc` / `simulate` / `pw` / `selftest` / `demo` / `nodes` / `bench`，147 个测试（含 ruff、mypy 门禁）。
-> 这份路线图保留已完成项的记录；0.3 的候选列在文末。
+> SRAF、命令行 `opc` / `simulate` / `pw` / `selftest` / `demo` / `nodes` / `bench` / `lesson`，147 个测试（含 ruff、mypy 门禁）。
+> 这份路线图保留已完成项的记录；0.3 的候选列在文末。0.3 之后 GUI 的第一屏从自由实验变成了课程库（卡片墙 + 步骤栏，
+> 见文末「课程卡片墙」一条），`--free` 仍回到原来的单窗口。
 
 排序依据三条：能不能立刻扩大用户面 → 能不能让「讲得清的物理」更站得住 → 工程上能不能复用已有内核。
 凡是需要重写数值内核的（矢量成像、ILT 实用化）都排到 0.3 之后，不进 0.2。
@@ -221,8 +222,18 @@ EL 带「≥」是因为默认剂量网格（±12%）还不够宽，真实窗口
   （`aerial_image`、`threshold_cd`、`line_end_opc`、`dense_opc`）。`noviceopc lesson [KEY|--all] [--quality] [--lang]
   [--brief] [--report PATH]` 列课 / 跑课 / 出 JSON 报告，退出码 0 / 2 / 3 与 `opc` 同义。EPE 反馈抽到
   `preview/feedback.py`（GUI 自动修正与 runner 共用一份增益与夹取）。`MainWindow(case, lang, panels)` 与
-  `noviceopc gui --panels a,b` 只构建点名的面板，未知键以 `ValueError` / `ap.error` 拒绝。**未做**：课程卡片墙与步骤栏
-  外壳（`QStackedWidget`）、进度持久化、把 `Step.action` 接到 `do_step`（`node:`、`drag:worst:N`、`show:<panel>` 尚未接）。
+  `noviceopc gui --panels a,b` 只构建点名的面板，未知键以 `ValueError` / `ap.error` 拒绝。
+- 课程卡片墙 + 步骤栏 + 进度持久化（**已完成 2026-12-26，未发版**）：`gui/library.py` 的书架把 `LIBRARY` 画成卡片墙
+  （难度 / 分钟 / 步数 / 已完成），点卡片开 `LessonPage`（左 `MainWindow(lesson.case, lang, lesson.all_panels,
+  node=lesson.node)`，右 `StepRail`），「自由实验」按钮把完整编辑器原样放回；三者装在一个 `QStackedWidget` 里，
+  `← 课程库` 时先 `editor.close()` 停 worker 再销毁页面。`MainWindow.do_step` 现在认全部课程动作
+  （`observe` / `show:<panel>` / `case:` / `node:` / `threshold:±V|V` / `drag:worst:N` / `auto[:N]` / `reset` /
+  `select:worst`），`drag_worst` 与 `auto_steps` 是新抽出的公共动作，课程与向导共用。步骤栏用 `QTimer` 轮询
+  「窗口还忙吗 / 渲染落地了吗」再把 `check` 交给 runner 用的同一个 `evaluate()`（`WindowState` 适配活窗口），
+  示范步开步即跑、动手步只给「演示这一步」，超时亮 `hint`，可「检查」或「跳过」——**跳过不算完成**。
+  进度写 `~/.noviceopc/progress.json`（`NOVICEOPC_PROGRESS` 可改；文件坏 / 只读都静默降级），记完成与书签。
+  `noviceopc gui` 默认进课程库，新增 `--lesson KEY` / `--free`，`--panels` 必须与 `--free` / `--case` 同用。
+  **未做**：步骤内嵌图、课内小测、卡片墙的窄屏列数与视觉打磨、进度导出报告。
 - 工作区存盘：把实验记录、当前选择与视图布局存回工程文件。
 - Bossung 曲线 ↔ 画布高亮联动；并排双画布的前后对比。
 - SRAF 的条间距按 MRC 规则反查（`clearance` 仍是常数）；单根辅助条的手动增删。

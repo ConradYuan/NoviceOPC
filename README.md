@@ -5,7 +5,7 @@
 它想解决两件事：
 
 - **看得见的修正**。真实 OPC 软件把修正藏在迭代里。这里每拖动一段边缘，空中像、印制轮廓和每段碎片（fragment）的 EPE 读数都会实时更新——只重新光栅化掩模变化的那一小块，所以单帧可以做到几十毫秒。
-- **讲得清的物理**。内置六步教学向导、五个典型案例、一份中英术语表和一套可扩展的课程库（`noviceopc lesson`），把「为什么线端会回缩」「阈值是怎么定出来的」讲明白。
+- **讲得清的物理**。打开就是一间**课程库**：四门课排在书架上，点一张卡片只加载这门课要用的组件，右边一条步骤栏带你一步步走完；「自由实验」按钮退回完整编辑器。内置六步教学向导、五个典型案例、一份中英术语表，把「为什么线端会回缩」「阈值是怎么定出来的」讲明白。
 
 物理内核来自 [LithoMask](https://github.com/AtharvSagare/LithoMask)（MIT 许可，固定在 v1.0.0），本项目在其之上重写了产品层：拖边预览、增量光栅化、工艺节点预设、教学向导和界面。
 
@@ -95,8 +95,13 @@ noviceopc gui                     # 或 noviceopc-gui
 ### 1. 图形界面
 
 ```bash
-noviceopc gui [--case KEY] [--lang zh|en] [--panels params,inspector]
+noviceopc gui                     # 打开课程库（默认）
+noviceopc gui --lesson line_end_opc   # 直接进某一门课
+noviceopc gui --free              # 跳过课程库，直接进完整编辑器
+noviceopc gui --free --case dense_lines --lang zh --panels params,inspector
 ```
+
+默认进的是**课程卡片墙**：每张卡片一门课，标着难度、分钟数、步数与「已完成 / 未开始」；点开即进课程页（左编辑区 + 右步骤栏），右上角 `← 课程库` 回来，语言下拉随时切中英。进度存在 `~/.noviceopc/progress.json`（`NOVICEOPC_PROGRESS` 可改），下次打开接着上一步。`--free`（或 `--case` / `--panels`）回到改动前的单窗口自由实验模式，功能一个不少。
 
 `--panels` 只构建点名的面板（见下文「学习库」），默认全部加载。
 
@@ -263,7 +268,7 @@ print(result.epe_before["rms"], "->", result.epe_after["rms"])
 
 ## 学习库
 
-课程是**数据**，不是代码。`noviceopc.lessons` 分三层：`Library`（书架）→ `Lesson`（一门课：哪个案例、哪个工艺节点、几分钟、要哪些面板）→ `Step`（一步：讲什么、替学习者做什么 `action`、怎样算做完 `check`）。同一份目录喂给三个调用方——`noviceopc lesson`、测试、以及将来的课程卡片墙，所以课里写的数字和跑出来的数字不会各说各话。
+课程是**数据**，不是代码。`noviceopc.lessons` 分三层：`Library`（书架）→ `Lesson`（一门课：哪个案例、哪个工艺节点、几分钟、要哪些面板）→ `Step`（一步：讲什么、替学习者做什么 `action`、怎样算做完 `check`）。同一份目录喂给三个调用方——`noviceopc lesson`、测试、以及 GUI 的课程卡片墙，所以课里写的数字和跑出来的数字不会各说各话、也不会一门课有两个版本。
 
 ```bash
 noviceopc lesson                        # 列书架、课程与它需要的面板
@@ -302,11 +307,23 @@ noviceopc gui --case dense_lines --panels params,window
 
 **EPE 反馈只有一份实现**：`preview/feedback.py` 的 `feedback_step()`（增益 0.6、夹在 ±80 nm）同时供 GUI 的「自动修正一步」和课程 runner 使用，改增益不会再出现两处常量各自漂移。
 
+### 卡片墙与步骤栏
+
+打开软件先看到 `LibraryWindow` 的书架：`gui/library.py` 的 `CardWall` 按 `LIBRARY` 逐架画卡片，一张卡就是一门课（难度、分钟数、步数、完成状态）；点卡片 → `open_lesson(key)` 建一个 `LessonPage`，点「自由实验」→ `FreePage` 把完整编辑器原样放回来。两者都装进一个 `QStackedWidget`，`← 课程库` 回去时 `page.editor.close()` 停掉 worker 线程再销毁页面，不留后台任务。
+
+课程页左边是 `MainWindow(lesson.case, lang, lesson.all_panels, node=lesson.node)`——只建这门课声明的面板，右边是 `StepRail`：
+
+- **示范步**（`observe` / `show:` / `case:` / `node:`）开步就跑，步骤栏自己盯着窗口；**动手步**（`threshold:` / `drag:` / `auto:`）不替学习者做，只留一个「演示这一步」按钮，因为那一步要学的正是「自己动手会怎样」。
+- 检查不在 GUI 里重写：`WindowState` 把活窗口适配成 runner 用的同一个 `State` 协议，`evaluate()` 还是那一份实现。「抬高阈值」这类相对量以**开步那一刻**为锚，`case:` / `node:` 换过案例之后基线重新取，所以第 2 步的「raised」不会拿上一门课的阈值来比。
+- 步骤栏用 `QTimer`（80 ms）轮询「窗口还在忙吗 / 渲染完了吗」，不靠猜时间；超时（25 s）就把这句 `hint` 亮出来，学习者可以「检查」（他可能已经手动做完了）或「跳过」。
+- **跳过不记完成**：`skip()` 只让这一步不再拦人，课程的勾仍然要真走完最后一步才打上——不然点四次跳过就能「学完」一门课。
+- 每完成一步写一次进度（`lessons/progress.py`，无 Qt）：`~/.noviceopc/progress.json` 里记着「哪些课已完成」和「哪门课停在第几步」，`NOVICEOPC_PROGRESS` 可改路径；文件缺失、坏 JSON、只读主目录都不报错——丢一个勾不值得弹一个对话框。下一门课打开时从书签那一步接着走。
+
 ### 现状与下一步
 
-已完成：课程数据模型与校验、`check` 的语法与求值、无头 `LessonRun`、`noviceopc lesson` 子命令与 JSON 报告、面板子集加载。
+已完成：课程数据模型与校验、`check` 的语法与求值、无头 `LessonRun`、`noviceopc lesson` 子命令与 JSON 报告、面板子集加载、`Step.action` 全部接到 `MainWindow.do_step`（含 `node:`、`drag:worst:N`、`show:<panel>`）、课程卡片墙 + 课程页 + 步骤栏、进度持久化，`noviceopc gui` 默认进课程库、`--free` / `--case` / `--panels` 保留原单窗口模式。
 
-没做：GUI 的课程卡片墙与步骤栏（`QStackedWidget` 在卡片墙和现有 `MainWindow` 之间切换）、进度持久化、把 `Step.action` 接到窗口的 `do_step`（它目前只认 `params` / `case:` / `threshold:` / `select:worst` / `auto`，还不认 `node:`、`drag:worst:N`、`show:<panel>`）。在那之前，一进 GUI 仍然是现在的自由实验界面。见 [`ROADMAP.md`](ROADMAP.md)。
+没做：步骤里嵌图（现在只有文字与 hint）、课内小测（先答对再放行）、把课程进度导出成报告，以及卡片墙的视觉打磨（配色、卡片高度、窄屏下的列数）——见 [`ROADMAP.md`](ROADMAP.md)。
 
 ## 物理模型
 
@@ -347,10 +364,10 @@ src/noviceopc/
   kernel/      vendor 的 LithoMask 内核（optics / resist / geometry / layout / opc），不做 lint 和类型检查
   process/     工艺层：Recipe / Optics / Case / Node、节点与案例预设、光源模型与光源文件读写（source.py / source_io.py）、锚定阈值、版图读写。无 Qt
   preview/     拖边预览：碎片↔屏幕映射、ROI 增量光栅化、三档质量、引擎工厂、EPE 反馈、把 OPC 结果反解成碎片位移（fit.py）。无 Qt
-  lessons/     课程库：Library / Lesson / Step 的数据模型、check 语法与求值、无头 runner、内置目录。无 Qt
+  lessons/     课程库：Library / Lesson / Step 的数据模型、check 语法与求值、无头 runner、内置目录、进度文件。无 Qt
   cli/         每个子命令一个模块，惰性分发
   gui/         Qt 前端：canvas（画布）、session（后台线程）、opc_dialog（自动 OPC 对话框）、panels/（八个页签与检查器，
-               由面板注册表声明）、history（实验记录）、mainwindow（装配）
+               由面板注册表声明）、history（实验记录）、mainwindow（装配）、library + lessonview（课程卡片墙与步骤栏）
 docs/images/              README 配图
 run.py                    免安装启动器（探测解释器，跨平台）
 tests/                    pytest + ruff + mypy 门禁

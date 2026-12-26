@@ -7,6 +7,25 @@
 
 ### 新增
 
+- **GUI 进入课程库：卡片墙 + 步骤栏 + 进度**：`noviceopc gui` 现在先打开 `LibraryWindow` 的书架（`gui/library.py`）——
+  每张卡片一门课，标难度 / 分钟 / 步数 / 已完成，点开即进 `LessonPage`（`gui/lessonview.py`：左 `MainWindow` 只建这门课
+  声明的面板，右 `StepRail` 步骤栏），`自由实验` 按钮把完整编辑器原样放回（`FreePage`），三者装在一个 `QStackedWidget`
+  里，`← 课程库` 回去时先 `editor.close()` 停掉 worker 线程。
+- **`StepRail`：一步步跟着走**：示范步（`observe` / `show:` / `case:` / `node:`）开步即跑，动手步（`threshold:` /
+  `drag:` / `auto:`）等学习者动手，只提供「演示这一步」；检查不重写——`WindowState` 把活窗口适配成 runner 用的同一个
+  `State` 协议，`evaluate()` 还是那一份实现（`threshold:raised` 以开步那一刻为锚，`case:` / `node:` 之后重取基线）。
+  `QTimer`（80 ms）轮询「窗口还忙吗 / 渲染落地了吗」，超时（25 s）亮 `hint`；可「检查」（学习者可能已手动做完）或
+  「跳过」——**跳过只让这一步不再拦人，不打课程的勾**。
+- **课程进度持久化**：`lessons/progress.py`（无 Qt）把「哪些课已完成」与「哪门课停在第几步」写进
+  `~/.noviceopc/progress.json`（`NOVICEOPC_PROGRESS` 可改路径），原子写、文件缺失 / 坏 JSON / 只读主目录一律静默降级；
+  再开这门课从书签那一步接着走，最后一课完成时清掉书签。
+- **`noviceopc gui` 的新参数**：`--lesson KEY` 直接进某门课、`--free` 回到原来的单窗口自由实验模式；`--panels` 必须与
+  `--free` / `--case` 同用（否则 `ap.error` 退 2），`--lesson` 与 `--free` / `--case` 互斥。未知课程 key 退 2。
+- **`MainWindow` 接住全部课程动作**：`do_step(kind)` 分派 `observe` / `params` / `show:<panel>` / `case:<key>` /
+  `node:<key>` / `threshold:±V|V` / `drag:<worst|V>:NM` / `auto[:N]` / `reset` / `select:worst`；新增公共动作
+  `show_panel()`、`threshold()`、`base_threshold()`、`nudge_threshold()`、`drag_worst()`、`auto_steps()`，课程与向导共用。
+  `MainWindow(..., node=KEY)` 可以在 `_on_prepared` 里直接把工艺节点钉上；`PreviewCanvas.rendering` 让步骤栏知道
+  「还有一次渲染没落地」。
 - **学习库：课程即数据 + 无头跑课 + `lesson` 子命令**：新增 `src/noviceopc/lessons/`（无 Qt）。`model.py` 定义
   `Library` / `Lesson` / `Step`——一门课声明它用哪个案例与工艺节点、几分钟、需要哪些面板，每一步声明 `action`
   （要做什么）与 `check`（怎样算完成），正文与提示都是中英双语数据；`checks.py` 解析并在导入时校验 check 语法
@@ -64,6 +83,10 @@
 
 ### 改动
 
+- **GUI 的第一屏从自由实验变成课程库**：`noviceopc gui` 不再直接开那扇八页签的窗口，而是先给书架。原来的单窗口一行参数
+  未变，前面加 `--free` 即可（`--case` / `--panels` 也隐含 `--free`）；`run.py gui` 同理透传。
+- **`MainWindow.do_step` 从「向导专用」变成「课程动作的唯一入口」**：`observe` / `params` / `show:<panel>` / `case:` /
+  `node:` / `threshold:±V|V` / `drag:<worst|V>:NM` / `auto[:N]` / `reset` / `select:worst`，向导与步骤栏共用一份。
 - **自动修正改用共享的 EPE 反馈**：`MainWindow.auto_step()` 改调 `preview.feedback_step()`（行为不变：0.6 × EPE、
   夹在 ±80 nm），删掉 `mainwindow.py` 里重复的 `AUTO_GAIN` 常量，增益只在一处维护。
 - **停止支持 Python 3.10**：3.10 上的 CI / CLI 问题不再处理。`requires-python` 升为 `>=3.11`、移除 3.10 classifier，
