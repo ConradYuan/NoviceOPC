@@ -319,11 +319,29 @@ noviceopc gui --case dense_lines --panels params,window
 - **跳过不记完成**：`skip()` 只让这一步不再拦人，课程的勾仍然要真走完最后一步才打上——不然点四次跳过就能「学完」一门课。
 - 每完成一步写一次进度（`lessons/progress.py`，无 Qt）：`~/.noviceopc/progress.json` 里记着「哪些课已完成」和「哪门课停在第几步」，`NOVICEOPC_PROGRESS` 可改路径；文件缺失、坏 JSON、只读主目录都不报错——丢一个勾不值得弹一个对话框。下一门课打开时从书签那一步接着走。
 
+### 界面与主题
+
+外观只有一处真源：`gui/theme.py`。它是一张浅色主题的 QSS（底 `#f4f6f8`、面白、主色 `#2563eb`、边 `#e3e6eb`、正文 `#1f2328`），加上一份同色 `QPalette`、一个 10 pt 的 CJK 字体候选表（雅黑 → 苹方 → Noto Sans CJK → …）和一个 `apply(app)`：
+
+```python
+from noviceopc.gui import theme
+
+theme.apply(app)          # Fusion 基样式 + 调色板 + 字体 + 样式表，启动时调一次
+```
+
+三条约定：
+
+- **基样式选 Fusion，不跟系统原生样式**。Windows 原生样式会忽略大部分 `padding` / `border-radius`，同一张 QSS 在三个平台上会长成三个样子；Fusion + 这张表是同一个窗口。
+- **调色板必须和 QSS 同色**。画布（`gui/canvas.py`）是自绘的，它读 `palette().color(Base/Window/WindowText)`，调色板一偏，画布就和周围的卡片脱节。
+- **控件用 `role` 属性或 objectName 表态，不写内联 `setStyleSheet`**。`theme.set_role(widget, "primary")` 设属性再 `unpolish/polish`（属性选择器不会自己重新求值），传 `""` 表示退回无色——步骤栏的判定文字就靠这一条在「通过 / 未通过 / 无话可说」之间切换。可用的 role：`primary` / `ghost` / `danger` / `secondary` / `muted` / `title` / `subtitle` / `wallTitle` / `shelfTitle` / `hint` / `ok` / `bad` / `done` / `todo`；objectName：`lessonCard` / `cardWall` / `stepRail` / `pageHeader`。
+
+课程页的工具栏只占半个窗口（右边是步骤栏），所以「质量 / 语言」这对下拉框不在工具栏里，而是由 `MainWindow.move_settings_to(header)` 交给页面头部；工具栏上的三个文件动作显示短标签（打开 / 保存 / 导出），完整说法留在菜单与 tooltip 里——否则窄窗口会把它们塞进 `»` 溢出菜单，学习者就找不到质量档了。
+
 ### 现状与下一步
 
-已完成：课程数据模型与校验、`check` 的语法与求值、无头 `LessonRun`、`noviceopc lesson` 子命令与 JSON 报告、面板子集加载、`Step.action` 全部接到 `MainWindow.do_step`（含 `node:`、`drag:worst:N`、`show:<panel>`）、课程卡片墙 + 课程页 + 步骤栏、进度持久化，`noviceopc gui` 默认进课程库、`--free` / `--case` / `--panels` 保留原单窗口模式。
+已完成：课程数据模型与校验、`check` 的语法与求值、无头 `LessonRun`、`noviceopc lesson` 子命令与 JSON 报告、面板子集加载、`Step.action` 全部接到 `MainWindow.do_step`（含 `node:`、`drag:worst:N`、`show:<panel>`）、课程卡片墙 + 课程页 + 步骤栏、进度持久化，`noviceopc gui` 默认进课程库、`--free` / `--case` / `--panels` 保留原单窗口模式，以及统一主题（配色、字号、控件 role）。
 
-没做：步骤里嵌图（现在只有文字与 hint）、课内小测（先答对再放行）、把课程进度导出成报告，以及卡片墙的视觉打磨（配色、卡片高度、窄屏下的列数）——见 [`ROADMAP.md`](ROADMAP.md)。
+没做：步骤里嵌图（现在只有文字与 hint）、课内小测（先答对再放行）、把课程进度导出成报告，以及卡片墙在很窄窗口（< 1100 px）下的列数自适应——现在最多三列，再窄卡片会挤——见 [`ROADMAP.md`](ROADMAP.md)。
 
 ## 物理模型
 

@@ -233,7 +233,12 @@ EL 带「≥」是因为默认剂量网格（±12%）还不够宽，真实窗口
   示范步开步即跑、动手步只给「演示这一步」，超时亮 `hint`，可「检查」或「跳过」——**跳过不算完成**。
   进度写 `~/.noviceopc/progress.json`（`NOVICEOPC_PROGRESS` 可改；文件坏 / 只读都静默降级），记完成与书签。
   `noviceopc gui` 默认进课程库，新增 `--lesson KEY` / `--free`，`--panels` 必须与 `--free` / `--case` 同用。
-  **未做**：步骤内嵌图、课内小测、卡片墙的窄屏列数与视觉打磨、进度导出报告。
+  **未做**：步骤内嵌图、课内小测、进度导出报告。
+- 统一主题：一张 QSS + 同色调色板 + Fusion 基样式（**已完成 2026-12-26，未发版**）：`gui/theme.py` 收拢全部颜色 / 字号 /
+  圆角，`theme.apply(app)` 一次装好，控件用 `role` 属性（`primary` / `ghost` / `secondary` / `title` / `ok` / `bad` / …）
+  与 objectName（`lessonCard` / `cardWall` / `stepRail` / `pageHeader`）表态，内联 `setStyleSheet` 全部删除。课程页把
+  「质量 / 语言」挪进页头、隐藏内嵌菜单栏，工具栏改用短标签，1280 px 下不再溢出。
+  **未做**：窄屏（< 1100 px）下的卡片列数自适应；深色主题（token 已经集中，但 QSS 仍是一张浅色表）。
 - 工作区存盘：把实验记录、当前选择与视图布局存回工程文件。
 - Bossung 曲线 ↔ 画布高亮联动；并排双画布的前后对比。
 - SRAF 的条间距按 MRC 规则反查（`clearance` 仍是常数）；单根辅助条的手动增删。
