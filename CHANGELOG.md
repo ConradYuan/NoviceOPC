@@ -83,6 +83,12 @@
 
 ### 改动
 
+- **许可改为 MIT + No Capture License（MITNC-1.1）**：直接采用上游现成的 [`the-shop/mitnc`](https://github.com/the-shop/mitnc)
+  v1.1 原文（只按作者说明替换版权行），不再自己写条款。对普通使用者与 MIT 相同（含商业使用、再分发、销售），被排除的只有
+  「一边用公开作品训练通用模型、一边封掉公开研究或把前沿模型只给圈内人」的那类机构及其代理（含爬虫与训练/评测流水线，
+  改掉行为后 30 天恢复授权）；保留全部文本与数据挖掘权（EU 2019/790 Art. 4(3)）。因为按行为设限，它是 source-available
+  而非 OSI 开源，`pyproject.toml` 的 `license` 相应改为 `LicenseRef-MITNC-1.1`，README / `THIRD_PARTY_LICENSES.md`
+  写清它与第三方组件的边界：内置的 LithoMask 内核（`src/noviceopc/kernel/`）仍是原作者的纯 MIT。
 - **GUI 的第一屏从自由实验变成课程库**：`noviceopc gui` 不再直接开那扇八页签的窗口，而是先给书架。原来的单窗口一行参数
   未变，前面加 `--free` 即可（`--case` / `--panels` 也隐含 `--free`）；`run.py gui` 同理透传。
 - **`MainWindow.do_step` 从「向导专用」变成「课程动作的唯一入口」**：`observe` / `params` / `show:<panel>` / `case:` /

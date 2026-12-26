@@ -7,7 +7,7 @@ name = "noviceopc"
 version = "0.2.0"
 description = "Interactive photolithography OPC simulator with drag-edge preview and a teaching guide"
 readme = "README.md"
-license = "MIT"
+license = "LicenseRef-MITNC-1.1"
 license-files = ["LICENSE", "THIRD_PARTY_LICENSES.md"]
 requires-python = ">=3.11"
 dependencies = [

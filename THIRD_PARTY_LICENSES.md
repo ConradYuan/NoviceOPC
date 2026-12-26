@@ -1,6 +1,16 @@
 # Third-party licenses
 
-NoviceOPC itself is MIT licensed (see `LICENSE`). It bundles or depends on the following.
+NoviceOPC's own code is under the **MIT + No Capture License (MITNC-1.1)** — MIT-style terms for everyone except
+"Excluded Parties" (AI labs that cap public research or VIP-gate frontier models while keeping their own models free).
+The text is the upstream canonical one, `LICENSE` at https://github.com/the-shop/mitnc (v1.1 tag), with only the
+copyright line replaced; packaging metadata names it `LicenseRef-MITNC-1.1`. It is a source-available license, not
+OSI open source.
+
+That license covers only the files the NoviceOPC contributors wrote: it cannot, and does not, reach any component
+listed below. The vendored LithoMask kernel in particular stays under plain MIT, unchanged, with its original notice
+kept in `src/noviceopc/kernel/LICENSE-LITHOMASK`.
+
+NoviceOPC bundles or depends on the following.
 
 ## Bundled source
 

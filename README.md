@@ -395,4 +395,10 @@ python -m noviceopc pw --case dense_lines   # 工艺窗口
 
 ## 许可
 
-NoviceOPC 自身 MIT 许可，见 [`LICENSE`](LICENSE)。第三方许可见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)：LithoMask（MIT，随源码内置）、PySide6（LGPL-3.0）、NumPy / SciPy / Shapely / contourpy（BSD-3）、gdstk（BSL-1.0）。
+NoviceOPC 采用 **MIT + No Capture License（MITNC-1.1）**，原文见 [`LICENSE`](LICENSE)，上游是 [`the-shop/mitnc`](https://github.com/the-shop/mitnc)（v1.1）——除版权行改成 `NoviceOPC contributors` 外一字未改。
+
+- **对普通使用者**：与 MIT 相同。随便用、改、合并、发布、再分发、卖钱，商业用途也完全自由（`NC` 指 **No Capture**，不是 Creative Commons 的 NonCommercial），只要保留版权声明与完整许可文本。
+- **被排除的只有一种对象**（`Excluded Party`）：一边拿公开作品训练通用大模型、一边「公开模型封掉公开研究、内部模型照旧不做限制」，或者把前沿模型只发给小圈子（邀请制 / 政府指定 / 独家伙伴）、对公众不给等价能力的那类机构；点名到其关联实体、代表其行事的员工与承包商、以及替它跑的爬虫与训练/评测流水线。触发方改掉行为、连续 30 天可公开核验后，授权自动恢复。第三方开发者把代码丢进任何 AI 服务自用不受影响（服务方只能做当次会话的临时推理，不得留存/训练/评测/蒸馏）。
+- **代价说清楚**：因为针对特定行为设限，它**不是** OSI 意义上的开源许可，是 source-available；GitHub 会把它显示成 `Other`，打包元数据写作 `LicenseRef-MITNC-1.1`，也因此与 GPL/AGPL 项目、只收 OSI 许可的发行版仓库（Debian main、Fedora、CRAN 等）不兼容。
+
+这条许可只覆盖本仓库贡献者自己写的文件，**不改变任何第三方组件的许可**：随源码内置的 LithoMask 内核（`src/noviceopc/kernel/`）仍是其原作者的原版 MIT，原文在 `src/noviceopc/kernel/LICENSE-LITHOMASK`。其余第三方见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)：PySide6（LGPL-3.0）、NumPy / SciPy / Shapely / contourpy（BSD-3）、gdstk（BSL-1.0）。

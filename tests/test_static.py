@@ -42,3 +42,31 @@ def test_python_floor_is_311_everywhere():
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert 'python-version: ["3.11", "3.13"]' in ci
     assert '"3.10"' not in ci
+
+
+def test_the_license_is_the_upstream_mitnc_text():
+    """MITNC-1.1 occupies the whole licence file: copy it verbatim, replace the copyright line, change nothing else."""
+    import tomllib
+
+    license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+    assert license_text.startswith("MIT + No Capture License (MITNC-1.1)\n")
+    for phrase in (
+        "SPDX-License-Identifier: LicenseRef-MITNC-1.1",
+        "Source-Available License (Not OSI Open Source)",
+        "Copyright (c) 2026 NoviceOPC contributors",
+        "2. NO CAPTURE EXCLUSION AND RESERVATION OF RIGHTS",
+        "(a) Excluded Party.",
+        "Asymmetric Research Restriction",
+        "Asymmetric VIP Gating",
+        "(b) Safe Harbors.",
+        "3. DISCLAIMER.",
+        'THE WORK IS PROVIDED "AS IS"',
+    ):
+        assert phrase in license_text, phrase
+    assert "The Shop" not in license_text                       # the only edit upstream allows: the copyright line
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert config["project"]["license"] == "LicenseRef-MITNC-1.1"
+    assert "LICENSE" in config["project"]["license-files"]
+    third_party = (ROOT / "THIRD_PARTY_LICENSES.md").read_text(encoding="utf-8")
+    assert "MITNC-1.1" in third_party and "LICENSE-LITHOMASK" in third_party
+    assert (ROOT / "src" / "noviceopc" / "kernel" / "LICENSE-LITHOMASK").is_file()
