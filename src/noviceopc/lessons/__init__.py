@@ -20,7 +20,8 @@ from __future__ import annotations
 from .catalog import LESSONS, LIBRARY, lesson_by_key, library_of
 from .checks import Verdict, evaluate
 from .model import LEVELS, Lesson, Library, Step
+from .progress import Progress
 from .runner import ACTIONS, LessonRun, LessonState, StepResult, parse_action
 
-__all__ = ["ACTIONS", "LESSONS", "LEVELS", "LIBRARY", "Lesson", "LessonRun", "LessonState", "Library", "Step",
-           "StepResult", "Verdict", "evaluate", "lesson_by_key", "library_of", "parse_action"]
+__all__ = ["ACTIONS", "LESSONS", "LEVELS", "LIBRARY", "Lesson", "LessonRun", "LessonState", "Library", "Progress",
+           "Step", "StepResult", "Verdict", "evaluate", "lesson_by_key", "library_of", "parse_action"]

@@ -8,8 +8,9 @@ import sys
 import pytest
 
 from noviceopc.cli import main
-from noviceopc.lessons import LESSONS, LEVELS, LIBRARY, LessonRun, lesson_by_key, parse_action
+from noviceopc.lessons import LESSONS, LEVELS, LIBRARY, LessonRun, Progress, lesson_by_key, parse_action
 from noviceopc.lessons.checks import evaluate, split
+from noviceopc.lessons.progress import default_path, load, save
 from noviceopc.preview import DRAFT, STANDARD
 from noviceopc.process import case_by_key, node_by_key
 
@@ -139,3 +140,41 @@ def test_lessons_do_not_import_qt():
     code = "import noviceopc.lessons, sys; print('PySide6' in sys.modules)"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
     assert out.strip() == "False"
+
+
+def test_progress_bookmarks_and_completes_a_lesson():
+    progress = Progress()
+    assert progress.resume("aerial_image") == 0              # never opened: the first step
+    assert not progress.mark("aerial_image", 2, 4)           # a bookmark, not a tick
+    assert progress.resume("aerial_image") == 1
+    assert not progress.is_complete("aerial_image")
+    assert progress.mark("aerial_image", 4, 4)
+    assert progress.is_complete("aerial_image")
+    assert progress.resume("aerial_image") == 0              # a finished lesson restarts from the top
+    assert progress.mark("aerial_image", 4, 4)               # marking it twice stays a tick, not an error
+
+
+def test_progress_reads_what_it_wrote(tmp_path):
+    path = tmp_path / "progress.json"
+    progress = Progress()
+    progress.mark("dense_opc", 2, 5)
+    progress.mark("line_end_opc", 4, 4)
+    assert save(progress, path)
+    again = load(path)
+    assert again.completed == {"line_end_opc"} and again.steps == {"dense_opc": 2}
+    assert json.loads(path.read_text(encoding="utf-8"))["version"] == 1
+
+
+def test_progress_survives_a_missing_or_broken_file(tmp_path):
+    assert load(tmp_path / "nope.json").completed == set()
+    broken = tmp_path / "broken.json"
+    broken.write_text("{not json", encoding="utf-8")
+    assert load(broken).steps == {}
+    junk = tmp_path / "junk.json"
+    junk.write_text('{"completed": "all", "steps": {"aerial_image": "two", "dense_opc": 0}}', encoding="utf-8")
+    assert load(junk).completed == set() and load(junk).steps == {}
+
+
+def test_the_progress_path_can_be_pointed_elsewhere(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOVICEOPC_PROGRESS", str(tmp_path / "x.json"))
+    assert default_path() == tmp_path / "x.json"
