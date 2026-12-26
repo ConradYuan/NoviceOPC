@@ -306,13 +306,19 @@ def palette() -> QPalette:
     pal.setColor(QPalette.ColorRole.BrightText, QColor(SURFACE))
     pal.setColor(QPalette.ColorRole.Highlight, QColor(ACCENT))
     pal.setColor(QPalette.ColorRole.HighlightedText, QColor(SURFACE))
+    # Rich-text anchors take their colour from the palette, not from the sheet, and a fresh QPalette hands out pure
+    # #0000ff for a link and #ff00ff for a visited one -- the inspector's "EPE? · 阈值? · 碎片?" row looked like a
+    # web page from 1998 next to the accent-coloured buttons. Same hue family as the accent instead, and no magenta.
+    pal.setColor(QPalette.ColorRole.Link, QColor(ACCENT))
+    pal.setColor(QPalette.ColorRole.LinkVisited, QColor(ACCENT_TEXT))
     pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(TEXT))
     pal.setColor(QPalette.ColorRole.ToolTipText, QColor(SURFACE))
     pal.setColor(QPalette.ColorRole.PlaceholderText, QColor(TEXT_MUTED))
     pal.setColor(QPalette.ColorRole.Mid, QColor(BORDER))
     pal.setColor(QPalette.ColorRole.Midlight, QColor(BORDER))
     pal.setColor(QPalette.ColorRole.Dark, QColor(BORDER_STRONG))
-    for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
+    for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText,
+                 QPalette.ColorRole.Link):
         pal.setColor(QPalette.ColorGroup.Disabled, role, QColor(TEXT_DISABLED))
     return pal
 

@@ -51,6 +51,10 @@ def test_the_palette_carries_the_same_colours_as_the_sheet(app):
     assert pal.color(QPalette.ColorRole.Base).name() == theme.SURFACE
     assert pal.color(QPalette.ColorRole.Highlight).name() == theme.ACCENT
     assert pal.color(QPalette.ColorRole.WindowText).name() == theme.TEXT
+    # A rich-text anchor takes its colour from the palette and nothing in the sheet reaches it: a fresh QPalette hands
+    # out #0000ff / #ff00ff, which is what the inspector's term links used to render as.
+    assert pal.color(QPalette.ColorRole.Link).name() == theme.ACCENT
+    assert pal.color(QPalette.ColorRole.LinkVisited).name() == theme.ACCENT_TEXT
     # The canvas paints itself from the palette, so these two must be the sheet's colours or it looks bolted on.
     theme.apply(app)
     assert app.palette().color(QPalette.ColorRole.Base).name() == theme.SURFACE
