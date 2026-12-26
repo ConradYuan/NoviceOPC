@@ -1172,3 +1172,52 @@ def test_clear_button_removes_assists_and_keeps_target_shifts(win):
     assert win.assists == set()
     win.params.cancel_reanchor()
     win.canvas._timer.stop()
+
+def test_a_view_loads_only_the_panels_it_asks_for(app):
+    from noviceopc.gui.mainwindow import MainWindow
+
+    w = MainWindow("isolated_line", "zh", ("params", "inspector"))
+    _settle(w)
+    try:
+        assert set(w.panels) == {"params", "inspector"}
+        assert w.tabs.count() == 1
+        assert "inspector" in w.docks and "side" in w.docks
+        assert not hasattr(w, "layers") and not hasattr(w, "glossary")
+        assert w.canvas.frame is not None
+        w.auto_step()                                        # commits to the history, which is not loaded here
+        assert w.canvas.frame is not None
+        w.show_term("epe")                                   # the glossary is not loaded either: the call is a no-op
+        assert w.assists == set()
+    finally:
+        _settle(w)
+        w.close()
+
+
+def test_a_view_without_side_panels_has_no_tab_dock(app):
+    from noviceopc.gui.mainwindow import MainWindow
+
+    w = MainWindow("isolated_line", "zh", ("inspector",))
+    _settle(w)
+    try:
+        assert tuple(w.panels) == ("inspector",)
+        assert w.tabs.count() == 0 and "side" not in w.docks
+        assert w.canvas.frame is not None
+    finally:
+        _settle(w)
+        w.close()
+
+
+def test_an_unknown_panel_key_is_refused(app):
+    from noviceopc.gui.mainwindow import MainWindow
+
+    with pytest.raises(ValueError):
+        MainWindow("isolated_line", "zh", ("nope",))
+
+
+def test_every_lesson_asks_for_panels_that_exist():
+    from noviceopc.gui.panels import PANELS
+    from noviceopc.lessons import LESSONS
+
+    known = {spec.key for spec in PANELS}
+    for lesson in LESSONS:
+        assert set(lesson.all_panels) <= known, lesson.key
