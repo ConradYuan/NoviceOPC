@@ -10,6 +10,7 @@ from .. import __version__
 
 COMMANDS = {
     "gui": "start the graphical editor",
+    "lesson": "list the learning library or walk a lesson headless",
     "simulate": "simulate the aerial image and resist print of a layout",
     "opc": "run OPC on a layout and write the corrected mask",
     "pw": "scan dose and defocus, and report the process window",
@@ -18,7 +19,7 @@ COMMANDS = {
     "selftest": "run the physics self-checks",
     "bench": "time the drag-edge preview frames",
 }
-_FORWARDING = ("bench", "demo", "gui", "nodes", "opc", "pw", "simulate")   # these parse the leftovers themselves
+_FORWARDING = ("bench", "demo", "gui", "lesson", "nodes", "opc", "pw", "simulate")   # these parse the leftovers
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -45,6 +46,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "nodes":
         from .nodes import main as nodes_main
         return nodes_main(extra)
+    if args.command == "lesson":
+        from .lesson import main as lesson_main
+        return lesson_main(extra)
     if args.command == "bench":
         from .bench import main as bench_main
         return bench_main(extra)
