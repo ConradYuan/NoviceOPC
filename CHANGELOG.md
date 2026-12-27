@@ -147,7 +147,7 @@
 - **自动修正改用共享的 EPE 反馈**：`MainWindow.auto_step()` 改调 `preview.feedback_step()`（行为不变：0.6 × EPE、
   夹在 ±80 nm），删掉 `mainwindow.py` 里重复的 `AUTO_GAIN` 常量，增益只在一处维护。
 - **停止支持 Python 3.10**：3.10 上的 CI / CLI 问题不再处理。`requires-python` 升为 `>=3.11`、移除 3.10 classifier，
-  ruff 与 mypy 目标版本升到 3.11，CI 矩阵改为 **Python 3.11 / 3.13** × Ubuntu / Windows / macOS。
+  ruff 与 mypy 目标版本升到 3.11，CI 矩阵为 **Python 3.11 / 3.13** × Ubuntu / Windows；macOS 任务因托管 runner 长期排队无法跑完，已从 CI 移除（本地仍支持 macOS）。README 重写为简洁的功能与用法说明。
 
 ### 修复
 

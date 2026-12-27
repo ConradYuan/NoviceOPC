@@ -12,10 +12,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-latest is Apple Silicon, and arm64 hosted capacity has been dropping jobs ("not acquired by
-        # Runner of type hosted"). The x86_64 image avoids that queue; macos-15-intel is supported through Aug 2027.
-        os: [ubuntu-latest, windows-latest, macos-15-intel]
-        # Python 3.10 was dropped (its CLI installs/runs kept failing): 3.11 is the floor, matching requires-python.
+        # macOS runners were removed: hosted capacity kept the jobs queued past the timeout, so CI covers Linux and
+        # Windows only. python-version floor matches requires-python (3.10 is unsupported).
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +22,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      # PySide6 wheels bundle Qt on Windows and macOS; on Linux the offscreen platform plugin still needs these.
+      # PySide6 wheels bundle Qt on Windows; on Linux the offscreen platform plugin still needs these.
       - name: Install Qt runtime libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends
