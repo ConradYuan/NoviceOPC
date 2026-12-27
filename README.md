@@ -16,13 +16,33 @@
 
 ## 截图
 
+**课程库**（默认入口）：两架书架、四门课程，卡片标注难度、时长、步数与完成状态。
+
+![学习库：课程卡片墙](https://raw.githubusercontent.com/ConradYuan/NoviceOPC/main/docs/images/library.png)
+
+**课程页**：左侧编辑器只加载本课声明的面板，右侧步骤栏逐步引导；画布下方的联动检查器给出所选边的强度剖面与调整建议。
+
+![课程页：线端回缩与碎片位移课](https://raw.githubusercontent.com/ConradYuan/NoviceOPC/main/docs/images/lesson.png)
+
 **修正前后**（T 型结案例，自动修正 2 步）。橙色为掩模，青色为印制轮廓，虚线为目标，边上的彩色短线为碎片手柄（颜色随 EPE 由绿变红）。
 
 ![修正前的 T 型结与自动修正 2 步后的对比](https://raw.githubusercontent.com/ConradYuan/NoviceOPC/main/docs/images/before-after.png)
 
-**工艺窗口**（密集线案例）：Bossung 曲线、各焦面的剂量窗口，以及下方联动的检查器。
+**工艺窗口**（密集线案例）：Bossung 曲线、各焦面的剂量窗口与汇总指标，画布下方联动显示所选边的检查器。
 
 ![工艺窗口页签：Bossung 曲线、工艺窗口与联动检查器](https://raw.githubusercontent.com/ConradYuan/NoviceOPC/main/docs/images/process-window.png)
+
+**辅助图形（SRAF）**：T 型结上同时应用 `bar`、`corner`、`line_end` 三条规则，橙色轮廓为放置的 10 根辅助图形。
+
+![辅助图形规则表与放置结果](https://raw.githubusercontent.com/ConradYuan/NoviceOPC/main/docs/images/sraf.png)
+
+**自由像素光源**：参数页光源预览（σ 单位，虚线圈为瞳孔边界），21×21 网格，支持涂画灰度与 `.src` 等文件导入导出。
+
+![参数页：自由像素光源与预览](https://raw.githubusercontent.com/ConradYuan/NoviceOPC/main/docs/images/source.png)
+
+**自动 OPC 对话框**：`rule` / `model` / `inverse`（ILT）三阶段，含收敛阈值、MRC 约束与 `opc.json` 导入导出；图示为 ILT 默认参数。
+
+![自动 OPC 对话框（ILT 阶段）](https://raw.githubusercontent.com/ConradYuan/NoviceOPC/main/docs/images/auto-opc.png)
 
 ## 安装
 
