@@ -119,6 +119,7 @@ def test_ilt_driver_improves_a_small_pattern_end_to_end(tmp_path):
     assert [record["iter"] for record in result.log] == list(range(21))
     assert all(record["stage"] == "inverse" for record in result.log)
     assert result.log[-1]["rms"] < 0.35 * result.log[0]["rms"]
+    assert result.log[-1]["stop"] == "max_iter"                # 1.5 nm is below this pattern's continuous floor
     assert [call[:2] for call in calls] == [("inverse", i) for i in range(21)]
 
     mask = result.polygons + result.srafs
@@ -133,3 +134,39 @@ def test_ilt_driver_improves_a_small_pattern_end_to_end(tmp_path):
     # GDS stores integer database units (1 nm here), so the areas match to the rounding of the outline.
     assert sum(p.area for p in back) == pytest.approx(sum(p.area for p in mask), rel=1e-2)
     assert sorted(p.key for p in back) == sorted(p.key for p in mask)
+
+
+def test_ilt_stops_at_its_convergence_tolerance_after_the_warmup():
+    case = case_by_key("isolated_line")
+    target = [rectangle(-45.0, -150.0, 45.0, 150.0)]
+    model = case.recipe.model_for(target)
+    options = default_opc_options()
+    options.stages = ("inverse",)
+    options.inverse.iterations = 8
+    options.inverse.tol = 50.0                                          # any real EPE is below this
+    calls: list[int] = []
+    options.progress = lambda stage, it, rms, worst: calls.append(it)
+
+    result = correct_opc(target, model, options)
+
+    # min(iterations, max(4, iterations // 4)) = 4: the huge tolerance cannot stop before the warm-up.
+    assert [record["iter"] for record in result.log] == [0, 1, 2, 3, 4]
+    assert [record["iter"] for record in result.log] == calls
+    assert result.log[-1]["stop"] == "tol"
+    assert result.log[-1]["rms"] < 50.0 and result.polygons
+
+
+def test_model_stage_stops_when_max_epe_is_below_tol():
+    case = case_by_key("isolated_line")
+    target = [rectangle(-45.0, -150.0, 45.0, 150.0)]
+    model = case.recipe.model_for(target)
+    options = default_opc_options()
+    options.stages = ("model",)
+    options.model.max_iter = 10
+    options.model.tol = 50.0                                            # the starting mask already passes
+
+    result = correct_opc(target, model, options)
+
+    assert result.stage_used == "model"
+    assert len(result.log) == 1 and result.log[-1]["iter"] == 0
+    assert result.log[-1]["max"] < 50.0 and result.log[-1]["stop"] == "tol"

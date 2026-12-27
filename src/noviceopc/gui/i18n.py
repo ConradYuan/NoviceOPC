@@ -230,13 +230,15 @@ ZH: dict[str, str] = {
     "opc.stage.inverse": "逆向（ILT）",
     "opc.sraf": "同时放置辅助条（sraf 阶段）",
     "opc.max_iter": "模型迭代上限",
-    "opc.tol": "收敛容差 tol",
+    "opc.tol": "收敛阈值（模型 max EPE）",
     "opc.inverse_iter": "逆向迭代数",
+    "opc.inverse_tol": "收敛阈值（逆向 EPE rms）",
     "opc.inverse_pixel": "逆向网格像素",
     "opc.inverse_step": "初始步长（rad）",
     "opc.inverse_min_feature": "最小特征尺寸",
-    "opc.inverse_note": "逆向 = 像素级逆光刻（ILT）：默认 12 nm 网格、20 轮、步长按指数衰减，结束后按实际印出 EPE "
-                        "自动选二值阈值并剔除会印出的辅助图形；像素越小越精细也越慢。",
+    "opc.inverse_note": "逆向 = 像素级逆光刻（ILT）：默认 12 nm 网格、20 轮、步长按指数衰减。最优 EPE rms 低于"
+                        "收敛阈值（至少跑过约 1/4 轮）即提前停止；结束后按实际印出 EPE 自动选"
+                        "二值阈值并剔除会印出的辅助图形。像素越小越精细也越慢；阈值填 0 关闭 EPE 提前停止。",
     "opc.mrc_min_width": "MRC 最小线宽",
     "opc.mrc_min_space": "MRC 最小间距",
     "opc.mrc_max_bias": "MRC 最大位移",
@@ -567,14 +569,17 @@ EN: dict[str, str] = {
     "opc.stage.inverse": "Inverse (ILT)",
     "opc.sraf": "Also place assist bars (sraf stage)",
     "opc.max_iter": "Max model iterations",
-    "opc.tol": "Tolerance tol",
+    "opc.tol": "Convergence tol (model max EPE)",
     "opc.inverse_iter": "Inverse iterations",
+    "opc.inverse_tol": "Convergence tol (inverse EPE rms)",
     "opc.inverse_pixel": "Inverse pixel",
     "opc.inverse_step": "Initial step (rad)",
     "opc.inverse_min_feature": "Min feature size",
     "opc.inverse_note": "Inverse is pixel-level ILT: by default a 12 nm grid, 20 iterations and an exponentially "
-                        "decaying step. The binary threshold is then chosen on the printed EPE and printing assists "
-                        "are removed. Smaller pixels are finer but slower.",
+                        "decaying step. It stops early once the best continuous EPE rms reaches the tolerance (after "
+                        "about a quarter of the iterations) or no longer improves for 4 rounds; the binary threshold "
+                        "is then chosen on the printed EPE and printing assists are removed. Smaller pixels are "
+                        "finer but slower; set the tolerance to 0 to disable the EPE stop.",
     "opc.mrc_min_width": "MRC min width",
     "opc.mrc_min_space": "MRC min space",
     "opc.mrc_max_bias": "MRC max bias",

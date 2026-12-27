@@ -192,8 +192,9 @@ def test_opc_inverse_stage_runs_the_ilt_driver_with_its_preset(tmp_path, capsys)
     data = json.loads(report.read_text(encoding="utf-8"))
     assert data["opc"]["stage"] == "inverse"
     assert data["opc"]["iterations"] == 3
+    assert data["opc"]["log"][-1]["stop"] in ("tol", "max_iter")
     assert data["opc"]["options"]["inverse"] == {
         "pixel": 24.0, "iterations": 2, "step": 0.25, "steepness": 40.0, "gamma_binary": 0.02, "tv": 0.0,
-        "min_feature": 12.0, "manhattan": False, "simplify": 2.0, "init": "target",
+        "min_feature": 12.0, "manhattan": False, "simplify": 2.0, "init": "target", "tol": 1.5,
     }
     assert read_polygons(out)

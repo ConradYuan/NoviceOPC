@@ -19,14 +19,13 @@ from typing import Any
 
 from ..kernel.opc.common import (
     FragmentOptions,
-    InverseOptions,
     ModelOptions,
     MRCOptions,
     OPCOptions,
     RuleOptions,
     SRAFOptions,
 )
-from .ilt import ILT_DEFAULTS, default_opc_options
+from .ilt import ILT_DEFAULTS, IltOptions, default_opc_options
 
 CONFIG_VERSION = 1
 MAIN_STAGES = ("rule", "model", "inverse")
@@ -268,10 +267,10 @@ def _parse_model(raw: object) -> ModelOptions:
     )
 
 
-def _parse_inverse(raw: object) -> InverseOptions:
-    sec = _section(raw, "inverse", tuple(f.name for f in fields(InverseOptions)))
+def _parse_inverse(raw: object) -> IltOptions:
+    sec = _section(raw, "inverse", tuple(f.name for f in fields(IltOptions)))
     d = ILT_DEFAULTS
-    return InverseOptions(
+    return IltOptions(
         pixel=_number("inverse.pixel", sec.get("pixel", d.pixel), positive=True),
         iterations=_integer("inverse.iterations", sec.get("iterations", d.iterations), minimum=1),
         step=_number("inverse.step", sec.get("step", d.step), positive=True),
@@ -282,6 +281,7 @@ def _parse_inverse(raw: object) -> InverseOptions:
         manhattan=_boolean("inverse.manhattan", sec.get("manhattan", d.manhattan)),
         simplify=_number("inverse.simplify", sec.get("simplify", d.simplify), minimum=0.0),
         init=_choice("inverse.init", sec.get("init", d.init), ("target", "blurred")),
+        tol=_number("inverse.tol", sec.get("tol", d.tol), minimum=0.0),
     )
 
 

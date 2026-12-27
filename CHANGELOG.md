@@ -7,6 +7,14 @@
 
 ### 修复
 
+- **各模式收敛阈值与提前停止**：`model` 沿用 `model.tol`（默认 1.0 nm 最大 EPE，另有 4 轮 rms 不改善即停的 stall 与
+  `max_iter`）；新增 `process/ilt.py::IltOptions(InverseOptions)` 的 `inverse.tol`（默认 1.5 nm 连续 EPE rms），ILT 最优
+  rms 低于该值即提前停止（至少跑过 `min(iterations, max(4, iterations // 4))` 轮，`tol=0` 关闭该检查）；`rule` 单次修正
+  无迭代。日志末条记录 `stop` 原因（`tol` / `stall` / `max_iter` / `cancelled`，model 的由 `correct_opc` 补注）；GUI 对话框
+  新增「收敛阈值（逆向 EPE rms）」，`opc.json` 的 `inverse` 节新增 `tol`（缺省 1.5）。实测 90 nm 孤立线默认在第 13/20 轮
+  达标停止（EPE rms 5.61 → 1.84 nm，跑满 20 轮为 1.35 nm）；`dense_lines` 第 5/20 轮停止，结果与跑满相同（5.25 → 3.46 nm，
+  约 19 s 对比 33 s）。
+
 - **自动 OPC 的逆向（ILT）默认与结果修复**：旧默认（vendor `InverseOptions`）为 pixel 8 nm、60 轮、步长 0.5 rad 不衰减、
   `min_feature` 40 nm、`simplify` 4 nm，并且在全部轮廓的并集上做开闭运算——90 nm 孤立线跑完会把末端辅助块与主图形焊成一个
   160×1072 nm 的偏斜大块，二值掩模 EPE 比连续迭代差一截。新增 `process/ilt.py`（不改 vendor 内核）：ILT 预设改为
@@ -15,7 +23,7 @@
   并复检 `sraf` 条。`inverse` 阶段在 `opc` 与 GUI 都经 `process.correct_opc()` 走新驱动（`rule` / `model` 仍走内核）。
   GUI 对话框新增「逆向网格像素 / 初始步长 / 最小特征尺寸」与说明；自动 OPC 的 `inverse` 结果即使未勾选 `sraf` 阶段也会
   把 ILT 辅助图形写入辅助层（并替换旧辅助层），保证画布上的掩模就是量 EPE 的那一个。`opc --print-defaults` 与 `opc.json`
-  的 `inverse` 缺省值同步改为 ILT 预设；显式写了旧值的旧配置仍按旧值运行，需新默认请重新生成模板。实测 90 nm 孤立线
+  的 `inverse` 缺省值同步改为 ILT 预设；显式写了旧值的旧配置仍按旧值运行，需新默认请重新生成模板。跑满 20 轮时 90 nm 孤立线
   EPE rms 5.61 → 1.35 nm、max 13.94 → 3.32 nm（约 22 s），主图形 101×1009 nm + 4 个非印制辅助图形。
 
 ### 新增

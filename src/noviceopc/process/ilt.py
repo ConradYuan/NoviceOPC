@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, fields, replace
 from typing import Any
 
 import numpy as np
@@ -49,7 +49,18 @@ from ..kernel.resist import extract_contours
 
 MAIN_STAGES = ("rule", "model", "inverse")
 THRESHOLD_CANDIDATES = (0.38, 0.41, 0.44, 0.47, 0.50)
-ILT_DEFAULTS = InverseOptions(
+@dataclass
+class IltOptions(InverseOptions):
+    """Vendored inverse options plus the ILT driver's convergence tolerance.
+
+    ``tol`` is in nm: the run stops early once the best continuous-frame EPE rms is at or below it (after at least
+    ``min(iterations, max(4, iterations // 4))`` updates, so a one-iteration dip cannot end a dense-line run
+    prematurely). ``tol = 0`` disables this check and runs to ``iterations``."""
+
+    tol: float = 1.5
+
+
+ILT_DEFAULTS = IltOptions(
     pixel=12.0,
     iterations=20,
     step=0.25,
@@ -60,9 +71,18 @@ ILT_DEFAULTS = InverseOptions(
     manhattan=False,
     simplify=2.0,
     init="target",
+    tol=1.5,
 )
 
 Shapely = Any          # shapely Polygon / MultiPolygon; the stubs are not installed
+
+
+def to_ilt_options(inverse: InverseOptions) -> IltOptions:
+    """Promote a plain vendored :class:`InverseOptions` to :class:`IltOptions` (keeping its values, adding ``tol``)."""
+    if isinstance(inverse, IltOptions):
+        return replace(inverse)
+    values = {f.name: getattr(inverse, f.name) for f in fields(InverseOptions)}
+    return IltOptions(**values, tol=ILT_DEFAULTS.tol)
 
 
 def default_opc_options() -> OPCOptions:
@@ -83,8 +103,34 @@ def correct_opc(target: Sequence[Polygon], model: ProcessModel,
         raise ValueError(f"stages must be optional 'sraf' plus exactly one of {MAIN_STAGES}; got {opts.stages}")
     if main[0] != "inverse":
         from ..kernel.opc.engine import correct
-        return correct(polys, model, opts)
+        result = correct(polys, model, opts)
+        _annotate_model_stop(result, opts)
+        return result
     return ilt_opc(polys, model, opts)
+
+
+def _annotate_model_stop(result: OPCResult, opts: OPCOptions) -> None:
+    """Record why the model loop stopped on its last log entry: tol, stall (4 rounds without improvement) or max."""
+    if result.stage_used != "model" or not result.log:
+        return
+    last = result.log[-1]
+    it = int(last.get("iter", 0))
+    reason: str | None = None
+    if float(last.get("max", float("inf"))) < float(opts.model.tol):
+        reason = "tol"
+    else:
+        best_idx = 0
+        best_rms = float("inf")
+        for i, record in enumerate(result.log):
+            rms = float(record.get("rms", float("inf")))
+            if rms < best_rms:
+                best_rms, best_idx = rms, i
+        if it - best_idx >= 4:                  # matches STALL in kernel.opc.model
+            reason = "stall"
+        elif it == int(opts.model.max_iter):
+            reason = "max_iter"
+    if reason is not None:
+        last["stop"] = reason
 
 
 # ------------------------------------------------------------------------------------------------ shapely helpers
@@ -254,6 +300,8 @@ def ilt_opc(target: Sequence[Polygon], pm: ProcessModel, opts: OPCOptions) -> OP
 
     log: list[dict[str, Any]] = []
     best: tuple[float, float, np.ndarray] | None = None
+    tol = float(getattr(io, "tol", ILT_DEFAULTS.tol))
+    min_tol_iter = min(io.iterations, max(4, io.iterations // 4))
     for it in range(io.iterations + 1):
         frac = it / max(1, io.iterations)
         gamma = io.gamma_binary * (1.0 + 19.0 * frac * frac)
@@ -264,8 +312,15 @@ def ilt_opc(target: Sequence[Polygon], pm: ProcessModel, opts: OPCOptions) -> OP
         if best is None or (st["rms"], st["max"]) < (best[0], best[1]):
             best = (st["rms"], st["max"], theta.copy())
         if opts.progress is not None and opts.progress("inverse", it, st["rms"], st["max"]) is False:
+            log[-1]["stop"] = "cancelled"
             break
-        if it == io.iterations:
+        stop: str | None = None
+        if tol > 0.0 and it >= min_tol_iter and best[0] <= tol:
+            stop = "tol"
+        elif it == io.iterations:
+            stop = "max_iter"
+        if stop is not None:
+            log[-1]["stop"] = stop
             break
         lr = io.step * (0.05 + 0.95 * math.exp(-3.0 * frac))
         mom1 = b1 * mom1 + (1.0 - b1) * grad

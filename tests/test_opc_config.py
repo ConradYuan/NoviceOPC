@@ -8,13 +8,12 @@ import pytest
 from noviceopc.cli import main
 from noviceopc.kernel.opc.common import (
     FragmentOptions,
-    InverseOptions,
     ModelOptions,
     MRCOptions,
     RuleOptions,
     SRAFOptions,
 )
-from noviceopc.process import ILT_DEFAULTS, default_opc_options
+from noviceopc.process import ILT_DEFAULTS, IltOptions, default_opc_options
 from noviceopc.process.layout_io import layers_of, read_polygons
 from noviceopc.process.opc_config import (
     CONFIG_VERSION,
@@ -37,7 +36,8 @@ FULL = {
              "max_space": 1500.0},
     "model": {"max_iter": 3, "gain": 0.5, "tol": 0.5, "search": 120.0, "init_from_rule": False},
     "inverse": {"pixel": 4.0, "iterations": 10, "step": 0.3, "steepness": 30.0, "gamma_binary": 0.05,
-                "tv": 0.01, "min_feature": 20.0, "manhattan": True, "simplify": 2.0, "init": "blurred"},
+                "tv": 0.01, "min_feature": 20.0, "manhattan": True, "simplify": 2.0, "init": "blurred",
+                "tol": 0.8},
     "sraf": {"width": 30.0, "distance": 100.0, "pitch": 120.0, "max_bars": 3, "min_space": 300.0,
              "clearance": 80.0, "inset": 20.0, "min_edge": 100.0, "min_width": 20.0, "check_print": False,
              "layer_datatype": 7},
@@ -55,7 +55,7 @@ def test_default_template_round_trips_to_the_default_options(tmp_path):
     assert opc_options_to_dict(default_opc_options()) == data
     assert data["inverse"] == {"pixel": 12.0, "iterations": 20, "step": 0.25, "steepness": 40.0,
                                "gamma_binary": 0.02, "tv": 0.0, "min_feature": 12.0, "manhattan": False,
-                               "simplify": 2.0, "init": "target"}
+                               "simplify": 2.0, "init": "target", "tol": 1.5}
     with pytest.raises(ValueError, match="cannot read"):
         read_opc_config(tmp_path / "missing.json")
 
@@ -70,8 +70,9 @@ def test_every_section_and_field_is_read_and_written(tmp_path):
                                        hammer_ext=10.0, hammer_wing=15.0, hammer_len=20.0, contact_bias=5.0,
                                        contact_max=200.0, max_space=1500.0)
     assert options.model == ModelOptions(max_iter=3, gain=0.5, tol=0.5, search=120.0, init_from_rule=False)
-    assert options.inverse == InverseOptions(pixel=4.0, iterations=10, step=0.3, steepness=30.0, gamma_binary=0.05,
-                                             tv=0.01, min_feature=20.0, manhattan=True, simplify=2.0, init="blurred")
+    assert options.inverse == IltOptions(pixel=4.0, iterations=10, step=0.3, steepness=30.0, gamma_binary=0.05,
+                                         tv=0.01, min_feature=20.0, manhattan=True, simplify=2.0, init="blurred",
+                                         tol=0.8)
     assert options.sraf == SRAFOptions(width=30.0, distance=100.0, pitch=120.0, max_bars=3, min_space=300.0,
                                        clearance=80.0, inset=20.0, min_edge=100.0, min_width=20.0,
                                        check_print=False, layer_datatype=7)
@@ -111,6 +112,7 @@ def test_a_partial_config_keeps_the_defaults_for_everything_else():
     ({"rule": {"bias_table": [[100.0]]}}, "rule.bias_table[0]: expected [space_nm, bias_nm]"),
     ({"rule": {"bias_table": [[500.0, 0.0], [100.0, 4.0]]}}, "spaces must increase strictly"),
     ({"inverse": {"init": "random"}}, "inverse.init: expected one of target, blurred"),
+    ({"inverse": {"tol": -1.0}}, "inverse.tol: must be at least 0"),
     ({"fragments": {"max_len": 20.0, "min_len": 40.0}}, "fragments.max_len (20) must be at least fragments.min_len"),
     ({"sraf": {"layer_datatype": -1}}, "sraf.layer_datatype: must be at least 0"),
     ({"version": 2}, "version: unsupported version 2"),

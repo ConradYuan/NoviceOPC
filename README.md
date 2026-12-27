@@ -111,7 +111,7 @@ noviceopc gui --free --case dense_lines --lang zh --panels params,inspector
 | 缩放 / 平移 | 滚轮 / 中键或右键拖动 |
 | 画矩形 | 工具栏切到「画矩形」，在画布上拖一个框，图形就落在当前仿真的一层上 |
 | 自动修正一步 | 工具栏「自动修正一步」，或向导第 5 步 |
-| 自动 OPC | 工具栏「自动 OPC…」：选 `rule` / `model` / `inverse`（ILT）阶段，调模型迭代上限、`tol`、逆向网格像素 / 迭代数 / 初始步长 / 最小特征尺寸与 MRC（最小线宽/间距、最大位移、掩模网格），或「载入 opc.json…」直接读 `opc --print-defaults` 同款的完整配置；后台线程经 `process.correct_opc()` 运行（`rule` / `model` 走内核，`inverse` 走 `process/ilt.py` 的 ILT 驱动），进度与「停止」都在对话框里，结果作为实验记录的一步（可撤销、可对比） |
+| 自动 OPC | 工具栏「自动 OPC…」：选 `rule` / `model` / `inverse`（ILT）阶段，调模型迭代上限、模型收敛阈值（max EPE）、逆向网格像素 / 迭代数 / 收敛阈值（EPE rms）/ 初始步长 / 最小特征尺寸与 MRC（最小线宽/间距、最大位移、掩模网格），或「载入 opc.json…」直接读 `opc --print-defaults` 同款的完整配置；后台线程经 `process.correct_opc()` 运行（`rule` / `model` 走内核，`inverse` 走 `process/ilt.py` 的 ILT 驱动），达到收敛阈值会提前停止迭代，进度与「停止」都在对话框里，结果作为实验记录的一步（可撤销、可对比） |
 | 换工艺节点 | 「参数」页第一行下拉，500 nm g 线到 22 nm EUV 共 10 套 |
 | 调光源形状 | 「参数」页的「光源形状」下拉支持 10 种照明，下面的参数行随形状切换；旁边的预览实时画出瞳孔里的光源分布。自由像素模式下可用「笔刷强度（0–1）」在预览上涂灰度（左键写入、右键擦除），网格 N×N 可调，还能用「导入光源… / 导出光源…」读写 `.src` 等光源文件 |
 | 导入 / 导出 | 「打开 GDS…」读版图，「保存掩模为 GDS…」把当前修正后的掩模写出去，「导出视图为 PNG…」把画布上此刻的画面存成图片（空中像、目标与轮廓、当前的缩放都在里面，不需要另装绘图库） |
@@ -138,13 +138,24 @@ noviceopc gui --free --case dense_lines --lang zh --panels params,inspector
 辅助层（对话框会提示），要一起优化需勾选 `sraf` 阶段或先清除辅助层。自动 OPC 的完整参数可以「保存配置…」成 `opc.json`，
 之后 `noviceopc opc --config opc.json` 用同一份配置批处理。
 
+**各模式的收敛阈值与提前停止**：
+- `model`：`model.tol`（默认 **1.0 nm**）是**最大 |EPE|** 阈值，低于它即停；另有内核自带的 4 轮 EPE rms 不再改善（stall）与
+  `max_iter` 上限。日志末条会记 `stop: "tol" | "stall" | "max_iter"`。
+- `inverse`（ILT）：`inverse.tol`（默认 **1.5 nm**）是**连续掩模 EPE rms** 阈值；最优 rms 低于它即停，但至少要跑过
+  `min(iterations, max(4, iterations // 4))` 轮（默认 20 轮时至少 5 轮，避免密集线前几轮的瞬时低谷误导）；`tol = 0`
+  关闭该检查，跑满 `iterations`。日志末条同样记 `stop`（`tol` / `max_iter` / `cancelled`）。
+- `rule`：单次规则修正，不迭代，没有收敛阈值。
+- 实测默认：90 nm 孤立线连续 EPE rms 在第 13/20 轮达到 1.5 nm 内并停止，二值掩模 EPE rms 5.61 → 1.84 nm / max 13.94 →
+  3.76 nm（约 20 s）；把阈值调到 1.0 nm 以下会跑满 20 轮，结果 1.35 / 3.32 nm。`dense_lines` 在第 5/20 轮停止，结果与跑满
+  20 轮相同（EPE rms 5.25 → 3.46 nm，max 10.97 → 8.12 nm），耗时约 19 s（跑满约 33 s）。
+
 **逆向（ILT）默认与流程**：`inverse` 阶段由 `process/ilt.py` 驱动（vendor 的前向与伴随梯度在 `kernel/opc/inverse.py`，内核
-源码不改）：默认 **12 nm 网格、20 轮迭代、初始步长 0.25 rad 按指数衰减、最小特征 12 nm、简化 2 nm**；每轮记录连续掩模的
-连续 EPE，取最优迭代，再在 0.38–0.50 的阈值候选里按**实际印出 EPE** 选最优二值掩模；二值化按连通域逐个清理（主图形与
-辅助图形分开开运算，不会被形态学闭运算焊在一起），丢弃过小或会印出来的辅助图形，并把规则放的 `sraf` 条重新检查一遍。
-在 90 nm 孤立线上默认约 20 s 量级（`dense_lines` 约半分钟），EPE rms 5.6 → 1.4 nm 左右；像素更小更精细但明显更慢。旧版
-`opc.json` 里如果显式保存了旧的 `inverse` 值（pixel 8 / step 0.5 / min_feature 40 / simplify 4），仍按文件里的值运行，
-想要新默认请用 `opc --print-defaults` 重新生成。`inverse` 仍只支持恒定阈值光刻胶与名义工艺角。
+源码不改）：默认 **12 nm 网格、20 轮迭代、收敛阈值 1.5 nm（连续 EPE rms）、初始步长 0.25 rad 按指数衰减、最小特征
+12 nm、简化 2 nm**；每轮记录连续掩模的连续 EPE，取最优迭代，再在 0.38–0.50 的阈值候选里按**实际印出 EPE** 选最优二值
+掩模；二值化按连通域逐个清理（主图形与辅助图形分开开运算，不会被形态学闭运算焊在一起），丢弃过小或会印出来的辅助
+图形，并把规则放的 `sraf` 条重新检查一遍。像素更小更精细但明显更慢。旧版 `opc.json` 里如果显式保存了旧的 `inverse` 值
+（pixel 8 / step 0.5 / min_feature 40 / simplify 4），仍按文件里的值运行，想要新默认请用 `opc --print-defaults` 重新生成。
+`inverse` 仍只支持恒定阈值光刻胶与名义工艺角。
 - **术语**：中英对照。
 
 画布下方的**联动检查器**回答「为什么」：点画布上的一条边（或按「选最差碎片」），画出沿这条边法线的强度剖面——阈值线、目标边、掩模边、印出的边以及它们之间的 EPE，再用一句话给出原因和对策（例如目标边处强度高于阈值 → 轮廓偏向内侧 → 往哪边推）；没选中时显示全部碎片的 EPE 分布。说明文字里的术语是可以点的链接，点了跳到术语表对应行。
@@ -201,9 +212,10 @@ noviceopc pw --case isolated_line --source-file quasar.src    # 读入光源图�
 `mrc`：`grid / max_bias / max_step / min_step / max_jog / min_width / min_space`；`rule`：`bias_table / serif / notch /
 hammer_ext / hammer_wing / hammer_len / contact_bias / contact_max / max_space`；`model`：`max_iter / gain / tol / search /
 init_from_rule`；`inverse`：`pixel / iterations / step / steepness / gamma_binary / tv / min_feature / manhattan / simplify /
-init`；`sraf`：`width / distance / pitch / max_bars / min_space / clearance / inset / min_edge / min_width / check_print /
+init / tol`；`sraf`：`width / distance / pitch / max_bars / min_space / clearance / inset / min_edge / min_width / check_print /
 layer_datatype`）。缺省的节或字段沿用默认值（除 `inverse` 外是内核默认值；`inverse` 缺省用 ILT 预设：12 nm 网格、20 轮、
-步长 0.25、最小特征 12 nm、简化 2 nm，旧配置里显式写的值仍照旧生效）；未知键、类型错误、越界值都会以退出码 2 报出具体键名——其中
+收敛阈值 1.5 nm、步长 0.25、最小特征 12 nm、简化 2 nm，旧配置里显式写的值仍照旧生效）；未知键、类型错误、越界值都会以
+退出码 2 报出具体键名——其中
 `model.init_from_rule: true` 会被明确拒绝（vendor 内核声明了这个字段但没有任何阶段读取它）。`--print-defaults` 打印一份
 完整默认配置当模板。显式命令行 flag（`--stage`、`--bias`、`--max-iter`、`--sraf`、`--sraf-width/-distance/-max-bars、
 --sraf-layer`）覆盖配置文件里的对应项，其余配置原样保留。`--report` 的 `opc.options` 回声本次实际生效的全部参数，

@@ -276,12 +276,14 @@ def test_dialog_exposes_ilt_defaults_and_runs_inverse_through_the_driver(win, mo
     dialog.cmb_stage.setCurrentIndex(dialog.cmb_stage.findData("inverse"))
     assert dialog.lbl_inverse_note.isVisibleTo(dialog)
     assert dialog.sp_inverse_iter.value() == 20
+    assert dialog.sp_inverse_tol.value() == pytest.approx(1.5)
     assert dialog.sp_inverse_pixel.value() == pytest.approx(12.0)
     assert dialog.sp_inverse_step.value() == pytest.approx(0.25)
     assert dialog.sp_inverse_min_feature.value() == pytest.approx(12.0)
     assert dialog.sp_inverse_pixel.isEnabled() and not dialog.sp_max_iter.isEnabled()
 
     dialog.sp_inverse_iter.setValue(3)
+    dialog.sp_inverse_tol.setValue(2.5)
     dialog.sp_inverse_pixel.setValue(16.0)
     dialog.sp_inverse_step.setValue(0.2)
     dialog.sp_inverse_min_feature.setValue(8.0)
@@ -299,6 +301,7 @@ def test_dialog_exposes_ilt_defaults_and_runs_inverse_through_the_driver(win, mo
     options = seen["options"]
     assert isinstance(options, OPCOptions) and options.stages == ("inverse",)
     assert options.inverse.iterations == 3 and options.inverse.pixel == pytest.approx(16.0)
+    assert options.inverse.tol == pytest.approx(2.5)
     assert options.inverse.step == pytest.approx(0.2) and options.inverse.min_feature == pytest.approx(8.0)
     assert dialog.opc_options is not None and dialog.opc_options.inverse.pixel == pytest.approx(16.0)
 
