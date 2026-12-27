@@ -395,6 +395,8 @@ class WindowPanel(QWidget):
         self.view = BossungView(self)
         self.view.pointPicked.connect(self.pointPicked.emit)
         self.txt = QTextBrowser(self)
+        self.txt.setObjectName("winMetrics")        # theme.py trims its padding so the two-column numbers fit
+        self.txt.document().setDocumentMargin(0)
         self.txt.setLineWrapMode(QTextBrowser.LineWrapMode.NoWrap)
         self.txt.setMaximumHeight(172)
         self.txt.setVisible(False)          # the numbers only exist after a scan: an empty box only says "nothing here"
@@ -463,11 +465,17 @@ class WindowPanel(QWidget):
         area = "—" if window.area_pct_nm is None else f"{window.area_pct_nm:.0f} %·nm"
         best = "—" if window.best_focus_nm is None else f"{window.best_focus_nm:+g} nm"
         mef_text = "—" if self.mef is None else f"{self.mef:.2f}"
-        rows = ((tr("win.m_drawn"), f"{drawn} nm"), (tr("win.m_printed"), f"{result.spec.cd_nominal:.1f} nm"),
-                (tr("win.m_spec"), f"± {result.spec.tol_nm:.1f} nm"), (tr("win.m_mef"), mef_text),
-                (tr("win.m_dof"), dof), (tr("win.m_el"), el), (tr("win.m_area"), area), (tr("win.m_focus"), best))
-        body = "".join(f"<tr><td style='padding-right:12px'>{k}</td><td><b>{v}</b></td></tr>" for k, v in rows)
-        return f"<table>{body}</table>"
+        pairs = ((tr("win.m_drawn"), f"{drawn} nm"), (tr("win.m_printed"), f"{result.spec.cd_nominal:.1f} nm"),
+                 (tr("win.m_spec"), f"± {result.spec.tol_nm:.1f} nm"), (tr("win.m_mef"), mef_text),
+                 (tr("win.m_dof"), dof), (tr("win.m_el"), el), (tr("win.m_area"), area),
+                 (tr("win.m_focus"), best))
+        # Two label/value pairs per row: in one column the eight numbers were taller than the box and the last four
+        # (DOF, EL, area, best focus) sat behind a scrollbar.
+        rows = "".join(
+            "<tr>" + "".join(f"<td style='padding-right:8px'>{k}</td>"
+                             f"<td style='padding-right:22px'><b>{v}</b></td>" for k, v in pairs[i:i + 2]) + "</tr>"
+            for i in range(0, len(pairs), 2))
+        return f"<table>{rows}</table>"
 
     def retranslate(self) -> None:
         self.lbl_span.setText(tr("win.span"))

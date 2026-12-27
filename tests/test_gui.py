@@ -1082,6 +1082,16 @@ def test_sraf_lives_on_its_own_tab_and_is_a_multi_rule_table(win):
     panel._rows[1].button.click()                              # delete the middle rule
     assert [r.type for r in panel.rules()] == ["bar", "line_end"]
 
+    # No cell may be clipped: every column fits its widest cell widget and its header text ("SRAF width", "150.0").
+    for column in range(panel.table.columnCount()):
+        for row in range(panel.table.rowCount()):
+            widget = panel.table.cellWidget(row, column)
+            if widget is not None:
+                assert panel.table.columnWidth(column) >= widget.minimumSizeHint().width()
+        header = panel.table.horizontalHeaderItem(column)
+        assert panel.table.columnWidth(column) >= panel.table.horizontalHeader().fontMetrics().horizontalAdvance(
+            header.text())
+
 
 def test_placing_multiple_rules_together_from_the_sraf_tab(win):
     from noviceopc.process.sraf import SrafRule

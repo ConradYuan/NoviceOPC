@@ -34,7 +34,7 @@ SPIN_SPECS: dict[str, tuple[float, float, float]] = {
     "length": (0.0, 10000.0, 10.0),
     "extension": (-500.0, 500.0, 5.0),
 }
-COLUMN_WIDTHS = (92, 54, 54, 74, 54, 60, 26)
+CELL_PAD = 8                 # breathing room around a cell widget, in pixels
 
 
 @dataclass
@@ -66,8 +66,6 @@ class SrafPanel(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        for column, width in enumerate(COLUMN_WIDTHS):
-            self.table.setColumnWidth(column, width)
         layout.addWidget(self.table, 1)
 
         buttons = QVBoxLayout()
@@ -134,6 +132,18 @@ class SrafPanel(QWidget):
         combo.currentIndexChanged.connect(lambda _i, ed=editor: self._on_type_changed(ed))
         button.clicked.connect(lambda _checked=False, ed=editor: self._remove_row(ed))
         self.table.scrollToBottom()
+        self._fit_columns()
+
+    def _fit_columns(self) -> None:
+        """Widen each column to its header text and the widest cell widget: a fixed 54 px column clipped "150.0"."""
+        metrics = self.table.horizontalHeader().fontMetrics()
+        for column, name in enumerate(COLUMNS):
+            width = metrics.horizontalAdvance(tr(f"sraf.col.{name}")) + 2 * CELL_PAD
+            for row in range(self.table.rowCount()):
+                widget = self.table.cellWidget(row, column)
+                if widget is not None:
+                    width = max(width, widget.sizeHint().width() + CELL_PAD)
+            self.table.setColumnWidth(column, width)
 
     def set_rules(self, rules: list[SrafRule]) -> None:
         """Replace the whole table (used by tests and programmatic callers)."""
@@ -177,6 +187,7 @@ class SrafPanel(QWidget):
             for field, spin in row.spins.items():
                 spin.setToolTip(tr(f"sraf.tip.{field}"))
             row.button.setToolTip(tr("sraf.remove"))
+        self._fit_columns()
         self.btn_add.setText(tr("sraf.add"))
         self.btn_sraf.setText(tr("sraf.place"))
         self.btn_clear.setText(tr("sraf.clear"))

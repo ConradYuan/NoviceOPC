@@ -204,6 +204,7 @@ QSpinBox::down-button, QDoubleSpinBox::down-button {{
 QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
 QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{ background: {SURFACE_HOVER}; }}
 QPlainTextEdit, QTextEdit {{ padding: 6px 8px; }}
+QTextBrowser#winMetrics {{ padding: 1px 6px; }}
 
 /* ------------------------------------------------------------------ item views */
 QListWidget, QListView, QTreeView, QTableWidget, QTableView {{
