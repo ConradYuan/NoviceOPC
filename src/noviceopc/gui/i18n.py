@@ -227,11 +227,16 @@ ZH: dict[str, str] = {
     "opc.stage": "阶段",
     "opc.stage.rule": "规则 rule",
     "opc.stage.model": "模型 model",
-    "opc.stage.inverse": "逆向 inverse",
+    "opc.stage.inverse": "逆向（ILT）",
     "opc.sraf": "同时放置辅助条（sraf 阶段）",
     "opc.max_iter": "模型迭代上限",
     "opc.tol": "收敛容差 tol",
     "opc.inverse_iter": "逆向迭代数",
+    "opc.inverse_pixel": "逆向网格像素",
+    "opc.inverse_step": "初始步长（rad）",
+    "opc.inverse_min_feature": "最小特征尺寸",
+    "opc.inverse_note": "逆向 = 像素级逆光刻（ILT）：默认 12 nm 网格、20 轮、步长按指数衰减，结束后按实际印出 EPE "
+                        "自动选二值阈值并剔除会印出的辅助图形；像素越小越精细也越慢。",
     "opc.mrc_min_width": "MRC 最小线宽",
     "opc.mrc_min_space": "MRC 最小间距",
     "opc.mrc_max_bias": "MRC 最大位移",
@@ -251,8 +256,8 @@ ZH: dict[str, str] = {
     "opc.failed": "自动修正失败：{error}",
     "opc.load_failed": "读入配置失败：{error}",
     "opc.save_failed": "保存配置失败：{error}",
-    "opc.assist_note": "当前版图有辅助层：内核自动修正只处理目标层；要重新生成辅助条请勾选上面的 sraf 阶段，"
-                       "或先在辅助图形页清除辅助层。",
+    "opc.assist_note": "当前版图有辅助层：model / rule 只处理目标层（要重新生成辅助条请勾选上面的 sraf 阶段，或先清除"
+                       "辅助层）；逆向 ILT 会生成自己的辅助图形并替换现有辅助层。",
     "msg.opc_applied": "自动 OPC（{stage}）已应用：{n} 轮，EPE rms {rms:.2f} nm",
     "msg.opc_locked": "当前是固定修正掩模：先撤销或重置修正，才能手动拖动碎片。",
     "msg.opc_too_large": "自动修正结果需要 {nx}×{ny} 网格，超过上限 {limit} 像素；没有应用。",
@@ -559,11 +564,17 @@ EN: dict[str, str] = {
     "opc.stage": "Stage",
     "opc.stage.rule": "Rule",
     "opc.stage.model": "Model",
-    "opc.stage.inverse": "Inverse",
+    "opc.stage.inverse": "Inverse (ILT)",
     "opc.sraf": "Also place assist bars (sraf stage)",
     "opc.max_iter": "Max model iterations",
     "opc.tol": "Tolerance tol",
     "opc.inverse_iter": "Inverse iterations",
+    "opc.inverse_pixel": "Inverse pixel",
+    "opc.inverse_step": "Initial step (rad)",
+    "opc.inverse_min_feature": "Min feature size",
+    "opc.inverse_note": "Inverse is pixel-level ILT: by default a 12 nm grid, 20 iterations and an exponentially "
+                        "decaying step. The binary threshold is then chosen on the printed EPE and printing assists "
+                        "are removed. Smaller pixels are finer but slower.",
     "opc.mrc_min_width": "MRC min width",
     "opc.mrc_min_space": "MRC min space",
     "opc.mrc_max_bias": "MRC max bias",
@@ -583,8 +594,9 @@ EN: dict[str, str] = {
     "opc.failed": "Auto OPC failed: {error}",
     "opc.load_failed": "Could not load the config: {error}",
     "opc.save_failed": "Could not save the config: {error}",
-    "opc.assist_note": "The layout has assist layers, and the kernel corrects the target only. Tick the sraf stage "
-                       "to regenerate assists, or clear the assist layers in the SRAF tab first.",
+    "opc.assist_note": "The layout has assist layers. Model / rule correct the target only (tick the sraf stage to "
+                       "regenerate bars, or clear the assist layers first); inverse ILT generates its own assists "
+                       "and replaces the existing assist layer.",
     "msg.opc_applied": "Auto OPC ({stage}) applied: {n} iteration(s), EPE rms {rms:.2f} nm",
     "msg.opc_locked": "The mask is a fixed corrected mask: undo or reset before dragging fragments.",
     "msg.opc_too_large": "The corrected mask needs a {nx}×{ny} grid, over the {limit}-pixel limit; not applied.",

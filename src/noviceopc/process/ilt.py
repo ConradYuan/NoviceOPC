@@ -1,0 +1,317 @@
+"""Pixel-based inverse OPC (ILT): the process-layer driver around the vendored inverse forward model.
+
+The vendored `kernel/opc/inverse.py` is a minimal pixel optimisation: a fixed 0.5 binarisation threshold, a fixed
+binarisation schedule, no best-iterate selection, and a post-pass that opens/closes the union of every contour (which
+can weld nearby SRAFs onto the main feature). This module keeps the exact vendored forward model and adjoint gradient
+via :class:`InverseProblem` and adds the pieces an ILT run needs to be usable:
+
+* an ILT preset (``ILT_DEFAULTS``): 12 nm mask pixels, 20 iterations, gentle initial step with exponential decay,
+  12 nm minimum feature filter and light polygon simplification;
+* best-iterate selection on the simulated contour EPE of the continuous mask;
+* binarisation threshold selection on the *actual printed* EPE (0.38 .. 0.50), so the mask handed back is the one
+  that prints best, not merely the one closest to grey;
+* component-wise clean-up: every contour is opened on its own, main features are unioned separately from assists,
+  tiny pieces are dropped, and any assist that would print is removed;
+* an optional fixed-assist stage ('sraf') handled before and re-checked after the inverse run.
+
+The vendored kernel is not modified. ``correct_opc`` is the single entry point used by the CLI and the GUI: it routes
+``inverse`` here and delegates every other stage to :func:`kernel.opc.engine.correct` unchanged.
+"""
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import replace
+from typing import Any
+
+import numpy as np
+from scipy import ndimage
+from shapely.geometry import Point
+from shapely.geometry import box as _box
+from shapely.ops import unary_union
+
+from ..kernel.geometry import Polygon, bbox_of
+from ..kernel.layout import Library
+from ..kernel.opc.common import (
+    InverseOptions,
+    OPCOptions,
+    OPCResult,
+    ProcessModel,
+    epe_stats,
+    measure_epe,
+    mrc_check,
+    value_at,
+)
+from ..kernel.opc.fragments import fragment_polygons
+from ..kernel.opc.inverse import InverseProblem
+from ..kernel.optics import Grid
+from ..kernel.resist import extract_contours
+
+MAIN_STAGES = ("rule", "model", "inverse")
+THRESHOLD_CANDIDATES = (0.38, 0.41, 0.44, 0.47, 0.50)
+ILT_DEFAULTS = InverseOptions(
+    pixel=12.0,
+    iterations=20,
+    step=0.25,
+    steepness=40.0,
+    gamma_binary=0.02,
+    tv=0.0,
+    min_feature=12.0,
+    manhattan=False,
+    simplify=2.0,
+    init="target",
+)
+
+Shapely = Any          # shapely Polygon / MultiPolygon; the stubs are not installed
+
+
+def default_opc_options() -> OPCOptions:
+    """The default :class:`OPCOptions` used by the CLI, the GUI and ``opc --print-defaults``."""
+    return OPCOptions(inverse=replace(ILT_DEFAULTS))
+
+
+def correct_opc(target: Sequence[Polygon], model: ProcessModel,
+                options: OPCOptions | None = None) -> OPCResult:
+    """Run OPC like :func:`kernel.opc.engine.correct`, with the ``inverse`` stage going through the ILT driver."""
+    opts = options or default_opc_options()
+    polys = list(target)
+    if not polys:
+        raise ValueError("target is empty")
+    main = [s for s in opts.stages if s in MAIN_STAGES] or ["model"]
+    bad = [s for s in opts.stages if s not in MAIN_STAGES + ("sraf",)]
+    if bad or len(main) != 1:
+        raise ValueError(f"stages must be optional 'sraf' plus exactly one of {MAIN_STAGES}; got {opts.stages}")
+    if main[0] != "inverse":
+        from ..kernel.opc.engine import correct
+        return correct(polys, model, opts)
+    return ilt_opc(polys, model, opts)
+
+
+# ------------------------------------------------------------------------------------------------ shapely helpers
+def _parts(geom: Shapely) -> list[Shapely]:
+    """Flatten a shapely geometry into its polygon parts (holes stay inside their polygon)."""
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "Polygon":
+        return [geom]
+    if hasattr(geom, "geoms"):
+        out: list[Shapely] = []
+        for sub in geom.geoms:
+            out.extend(_parts(sub))
+        return out
+    return []
+
+
+def _open(geom: Shapely, half: float) -> Shapely:
+    """Morphological opening: drops features narrower than ``2 * half`` without joining separate shapes."""
+    if half <= 0.0:
+        return geom
+    return geom.buffer(-half, join_style=2).buffer(half, join_style=2)
+
+
+def _raw_contours(m: np.ndarray, grid: Grid, io: InverseOptions, threshold: float, layer: int,
+                  dtype: int) -> list[Shapely]:
+    if io.manhattan:
+        bright = m >= threshold
+        boxes: list[Shapely] = []
+        pix = grid.pixel
+        for iy in range(grid.ny):
+            row = bright[iy]
+            if not row.any():
+                continue
+            d = np.diff(np.concatenate([[0], row.astype(int), [0]]))
+            for s, e in zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1), strict=True):
+                boxes.append(_box(grid.x0 + s * pix, grid.y0 + iy * pix,
+                                  grid.x0 + e * pix, grid.y0 + (iy + 1) * pix))
+        return [unary_union(boxes)] if boxes else []
+    return [p.to_shapely() for p in extract_contours(m, grid, threshold, "bright", layer, dtype)]
+
+
+def _binarize(m: np.ndarray, grid: Grid, target_union: Shapely, io: InverseOptions, threshold: float,
+              layer: int, dtype: int) -> tuple[list[Polygon], list[Shapely]]:
+    """Threshold ``m`` into main features and assists, cleaning each component on its own.
+
+    Main contours are opened, unioned and simplified; assists are opened separately, filtered by area and clearance,
+    and never merged into the main mask. Returns kernel polygons for the main features and shapely assists; the caller
+    checks assists for printability with the simulated field.
+    """
+    main_raw: list[Shapely] = []
+    assist_raw: list[Shapely] = []
+    for geom in _raw_contours(m, grid, io, threshold, layer, dtype):
+        for part in _parts(geom):
+            if part.intersects(target_union):
+                main_raw.append(part)
+            else:
+                assist_raw.append(part)
+
+    half = max(0.0, float(io.min_feature)) / 2.0
+    opened = _parts(unary_union([_open(g, half) for g in main_raw])) if main_raw else []
+    opened = [g for g in opened if g.area > 1e-9]
+    if not opened and main_raw:                           # min_feature larger than the whole feature: keep the raw main
+        opened = [g for g in main_raw if g.area > 1e-9]
+    main_union = unary_union(opened) if opened else None
+
+    main_polys: list[Polygon] = []
+    if main_union is not None:
+        for part in _parts(main_union):
+            if io.simplify > 0:
+                part = part.simplify(io.simplify, preserve_topology=True)
+            main_polys.extend(Polygon.from_shapely(part, layer, dtype))
+
+    assists: list[Shapely] = []
+    min_area = max(200.0, float(io.min_feature) ** 2)
+    clearance = max(2.0, 0.25 * float(io.min_feature))
+    for geom in assist_raw:
+        for part in _parts(_open(geom, half)):
+            if part.area < min_area:
+                continue
+            if main_union is not None and part.distance(main_union) < clearance:
+                continue
+            if io.simplify > 0:
+                part = part.simplify(io.simplify, preserve_topology=True)
+            assists.append(part)
+    return main_polys, assists
+
+
+# ------------------------------------------------------------------------------------------------ EPE / printing
+def _evaluate(mask: Sequence[Polygon], target: Sequence[Polygon], pm: ProcessModel, opts: OPCOptions,
+              points: np.ndarray, normals: np.ndarray):
+    """EPE of ``mask`` against ``target`` plus the field needed to test assists for printability."""
+    grid = pm.grid_for(list(target) + list(mask))
+    aerial = pm.imager.image(list(mask), grid, tone=pm.tone, supersample=pm.supersample)
+    field, level = pm.resist.field(aerial, grid.pixel)
+    epe = measure_epe(field, level, grid, points, normals, pm.inside_feature, opts.model.search)
+    return epe_stats(epe), field, level, grid
+
+
+def _prints(geom: Shapely, field: np.ndarray, level: float, grid: Grid, pm: ProcessModel) -> bool:
+    """Whether an assist polygon has any interior point inside the printed resist feature."""
+    x0, y0, x1, y1 = geom.bounds
+    if x1 - x0 <= 1e-9 or y1 - y0 <= 1e-9:
+        return True
+    xs = np.linspace(x0, x1, 7)[1:-1]
+    ys = np.linspace(y0, y1, 7)[1:-1]
+    found = [(x, y) for y in ys for x in xs if geom.contains(Point(float(x), float(y)))]
+    if not found:
+        p = geom.representative_point()
+        found = [(p.x, p.y)]
+    pts = np.asarray(found, dtype=float)
+    vals = np.asarray(value_at(field, grid, pts[:, 0], pts[:, 1]), dtype=float)
+    return bool(np.any(pm.inside_feature(vals, level)))
+
+
+def _assist_polygons(assists: Sequence[Shapely], layer: int, dtype: int) -> list[Polygon]:
+    out: list[Polygon] = []
+    for geom in assists:
+        out.extend(Polygon.from_shapely(geom, layer, dtype))
+    return out
+
+
+def _filter_candidate(main_polys: list[Polygon], assists: list[Shapely], extra: Sequence[Polygon],
+                      target: Sequence[Polygon], pm: ProcessModel, opts: OPCOptions, layer: int, dtype: int,
+                      points: np.ndarray, normals: np.ndarray):
+    """Drop assists that print, then measure the surviving mask. Returns (stats, kept_assists, assist_polys)."""
+    kept = list(assists)
+    for _ in range(4):
+        assist_polys = _assist_polygons(kept, layer, dtype)
+        mask = list(main_polys) + assist_polys + list(extra)
+        stats, field, level, grid = _evaluate(mask, target, pm, opts, points, normals)
+        remaining = [g for g in kept if not _prints(g, field, level, grid, pm)]
+        if len(remaining) == len(kept):
+            return stats, kept, assist_polys
+        kept = remaining
+    assist_polys = _assist_polygons(kept, layer, dtype)
+    stats, _, _, _ = _evaluate(list(main_polys) + assist_polys + list(extra), target, pm, opts, points, normals)
+    return stats, kept, assist_polys
+
+
+# ------------------------------------------------------------------------------------------------ driver
+def ilt_opc(target: Sequence[Polygon], pm: ProcessModel, opts: OPCOptions) -> OPCResult:
+    """Pixel-based inverse OPC with the ILT preset, best-iterate selection and mask clean-up."""
+    polys = list(target)
+    io = opts.inverse
+    layer, dtype = polys[0].layer, polys[0].datatype
+
+    srafs: list[Polygon] = []
+    if "sraf" in opts.stages:
+        from ..kernel.opc.sraf import sraf_stage
+        srafs = list(sraf_stage(polys, pm, opts))
+    extra = list(srafs)
+
+    grid = Grid.from_bbox(bbox_of(polys + extra), io.pixel, pm.margin)
+    prob = InverseProblem(polys, pm, io, grid, extra)
+    fl = fragment_polygons(polys, opts.fragments)
+    points, normals = fl.midpoints(), fl.normals()
+    target_union = unary_union([p.to_shapely() for p in polys])
+
+    cov0 = prob.d
+    if io.init == "blurred":
+        cov0 = ndimage.gaussian_filter(cov0, 0.5 * pm.imager.wavelength / pm.imager.na / grid.pixel * 0.35)
+    m0 = np.clip(0.04 + 0.92 * cov0, 0.02, 0.98)
+    theta = np.arccos(2.0 * m0 - 1.0)
+    mom1, mom2 = np.zeros_like(theta), np.zeros_like(theta)
+    b1, b2, eps = 0.9, 0.999, 1e-8
+
+    log: list[dict[str, Any]] = []
+    best: tuple[float, float, np.ndarray] | None = None
+    for it in range(io.iterations + 1):
+        frac = it / max(1, io.iterations)
+        gamma = io.gamma_binary * (1.0 + 19.0 * frac * frac)
+        cost, grad, intensity, _m = prob.cost_grad(theta, gamma, io.tv)
+        epe = measure_epe(intensity, prob.thr, grid, points, normals, pm.inside_feature, opts.model.search)
+        st = epe_stats(epe)
+        log.append({"stage": "inverse", "iter": it, "rms": st["rms"], "max": st["max"], "cost": float(cost)})
+        if best is None or (st["rms"], st["max"]) < (best[0], best[1]):
+            best = (st["rms"], st["max"], theta.copy())
+        if opts.progress is not None and opts.progress("inverse", it, st["rms"], st["max"]) is False:
+            break
+        if it == io.iterations:
+            break
+        lr = io.step * (0.05 + 0.95 * math.exp(-3.0 * frac))
+        mom1 = b1 * mom1 + (1.0 - b1) * grad
+        mom2 = b2 * mom2 + (1.0 - b2) * grad * grad
+        theta = theta - lr * (mom1 / (1.0 - b1 ** (it + 1))) / (np.sqrt(mom2 / (1.0 - b2 ** (it + 1))) + eps)
+
+    assert best is not None
+    m_best = 0.5 * (1.0 + np.cos(best[2]))
+    before, _, _, _ = _evaluate(polys + extra, polys, pm, opts, points, normals)
+
+    chosen: tuple[tuple[float, float], list[Polygon], list[Shapely], list[Polygon]] | None = None
+    for threshold in THRESHOLD_CANDIDATES:
+        main_polys, assists = _binarize(m_best, grid, target_union, io, threshold, layer, dtype)
+        if not main_polys:
+            continue
+        stats, kept, assist_polys = _filter_candidate(main_polys, assists, extra, polys, pm, opts, layer, dtype,
+                                                     points, normals)
+        key = (stats["rms"], stats["max"])
+        if chosen is None or key < chosen[0]:
+            chosen = (key, main_polys, kept, assist_polys)
+    if chosen is None:
+        raise ValueError("inverse OPC produced no mask polygons; check the target and min_feature")
+
+    _, main_polys, kept_assists, assist_polys = chosen
+
+    # The kernel re-checks its own rule-placed bars against the corrected main mask; do the same here.
+    mask_now = main_polys + assist_polys + extra
+    after, field, level, eval_grid = _evaluate(mask_now, polys, pm, opts, points, normals)
+    if extra:
+        kept_extra = [bar for bar in extra if not _prints(bar.to_shapely(), field, level, eval_grid, pm)]
+        if len(kept_extra) != len(extra):
+            extra = kept_extra
+            after, _, _, _ = _evaluate(main_polys + assist_polys + extra, polys, pm, opts, points, normals)
+    all_srafs = assist_polys + extra
+
+    lib = Library(name="OPC")
+    cell = lib.new_cell("OPC_TOP")
+    cell.add(main_polys)
+    cell.add(all_srafs)
+    return OPCResult(
+        polygons=main_polys,
+        srafs=all_srafs,
+        log=log,
+        epe_before=before,
+        epe_after=after,
+        library=lib,
+        mrc=mrc_check(main_polys + all_srafs, opts.mrc.min_width, opts.mrc.min_space),
+        stage_used="inverse",
+    )

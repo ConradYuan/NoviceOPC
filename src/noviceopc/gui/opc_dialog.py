@@ -1,9 +1,10 @@
 """The auto OPC dialog: choose a stage and options, load an opc.json, run the kernel on the worker thread.
 
-The dialog owns the widgets and the worker; the window owns the layout. The kernel call is
-:func:`noviceopc.kernel.opc.engine.correct` with an :class:`OPCOptions` built here -- the same structure
-``noviceopc opc --config`` reads. Progress arrives through ``OPCOptions.progress``; returning False from it (the Stop
-button) cancels at the next model / inverse iteration."""
+The dialog owns the widgets and the worker; the window owns the layout. The run goes through
+:func:`noviceopc.process.correct_opc` with an :class:`OPCOptions` built here -- the same structure
+``noviceopc opc --config`` reads; the inverse stage uses the process-layer ILT driver with its own preset.
+Progress arrives through ``OPCOptions.progress``; returning False from it (the Stop button) cancels at the next
+iteration."""
 from __future__ import annotations
 
 import copy
@@ -30,7 +31,7 @@ from PySide6.QtWidgets import (
 
 from ..kernel.geometry import Polygon
 from ..kernel.opc.common import OPCOptions, OPCResult, ProcessModel
-from ..kernel.opc.engine import correct
+from ..process import correct_opc, default_opc_options
 from ..process.opc_config import read_opc_config, write_opc_config
 from .i18n import tr
 from .loader import Task, submit
@@ -51,7 +52,7 @@ class AutoOpcDialog(QDialog):
         self.setModal(True)
         self._target = list(target)
         self._model = model
-        self.options: OPCOptions = copy.deepcopy(initial) if initial is not None else OPCOptions()
+        self.options: OPCOptions = copy.deepcopy(initial) if initial is not None else default_opc_options()
         self.config_path = config_path
         self._has_assists = has_assists
         self._task: Task | None = None
@@ -92,6 +93,20 @@ class AutoOpcDialog(QDialog):
         self.sp_inverse_iter.setRange(1, 2000)
         self.sp_inverse_iter.setKeyboardTracking(False)
         form.addRow(self.lbl_inverse_iter, self.sp_inverse_iter)
+        self.lbl_inverse_pixel = QLabel(self)
+        self.sp_inverse_pixel = self._nm_spin(1.0, 50.0, decimals=1)
+        self.sp_inverse_pixel.setRange(1.0, 50.0)
+        form.addRow(self.lbl_inverse_pixel, self.sp_inverse_pixel)
+        self.lbl_inverse_step = QLabel(self)
+        self.sp_inverse_step = QDoubleSpinBox(self)
+        self.sp_inverse_step.setRange(0.01, 1.0)
+        self.sp_inverse_step.setDecimals(2)
+        self.sp_inverse_step.setSingleStep(0.05)
+        self.sp_inverse_step.setKeyboardTracking(False)
+        form.addRow(self.lbl_inverse_step, self.sp_inverse_step)
+        self.lbl_inverse_min_feature = QLabel(self)
+        self.sp_inverse_min_feature = self._nm_spin(2.0, 200.0)
+        form.addRow(self.lbl_inverse_min_feature, self.sp_inverse_min_feature)
         self.lbl_min_width = QLabel(self)
         self.sp_min_width = self._nm_spin(5.0, 5000.0)
         form.addRow(self.lbl_min_width, self.sp_min_width)
@@ -105,6 +120,9 @@ class AutoOpcDialog(QDialog):
         self.sp_grid = self._nm_spin(0.5, 100.0, decimals=2)
         form.addRow(self.lbl_grid, self.sp_grid)
         layout.addLayout(form)
+        self.lbl_inverse_note = QLabel(self)
+        self.lbl_inverse_note.setWordWrap(True)
+        layout.addWidget(self.lbl_inverse_note)
 
         config_row = QHBoxLayout()
         self.lbl_config_title = QLabel(self)
@@ -167,6 +185,10 @@ class AutoOpcDialog(QDialog):
         self.lbl_max_iter.setText(tr("opc.max_iter"))
         self.lbl_tol.setText(tr("opc.tol"))
         self.lbl_inverse_iter.setText(tr("opc.inverse_iter"))
+        self.lbl_inverse_pixel.setText(tr("opc.inverse_pixel"))
+        self.lbl_inverse_step.setText(tr("opc.inverse_step"))
+        self.lbl_inverse_min_feature.setText(tr("opc.inverse_min_feature"))
+        self.lbl_inverse_note.setText(tr("opc.inverse_note"))
         self.lbl_min_width.setText(tr("opc.mrc_min_width"))
         self.lbl_min_space.setText(tr("opc.mrc_min_space"))
         self.lbl_max_bias.setText(tr("opc.mrc_max_bias"))
@@ -195,6 +217,9 @@ class AutoOpcDialog(QDialog):
         self.sp_max_iter.setValue(int(opts.model.max_iter))
         self.sp_tol.setValue(float(opts.model.tol))
         self.sp_inverse_iter.setValue(int(opts.inverse.iterations))
+        self.sp_inverse_pixel.setValue(float(opts.inverse.pixel))
+        self.sp_inverse_step.setValue(float(opts.inverse.step))
+        self.sp_inverse_min_feature.setValue(float(opts.inverse.min_feature))
         self.sp_min_width.setValue(float(opts.mrc.min_width))
         self.sp_min_space.setValue(float(opts.mrc.min_space))
         self.sp_max_bias.setValue(float(opts.mrc.max_bias))
@@ -207,13 +232,15 @@ class AutoOpcDialog(QDialog):
         inverse = stage == "inverse"
         self.sp_max_iter.setEnabled(model and not self._running)
         self.sp_tol.setEnabled(model and not self._running)
-        self.sp_inverse_iter.setEnabled(inverse and not self._running)
+        for spin in (self.sp_inverse_iter, self.sp_inverse_pixel, self.sp_inverse_step, self.sp_inverse_min_feature):
+            spin.setEnabled(inverse and not self._running)
+        self.lbl_inverse_note.setVisible(inverse)
 
     def collect_options(self) -> OPCOptions:
         """The options the widgets describe: the loaded base (all other fields preserved) with these fields applied."""
         spins: tuple[QDoubleSpinBox | QSpinBox, ...] = (
-            self.sp_max_iter, self.sp_tol, self.sp_inverse_iter, self.sp_min_width, self.sp_min_space,
-            self.sp_max_bias, self.sp_grid)
+            self.sp_max_iter, self.sp_tol, self.sp_inverse_iter, self.sp_inverse_pixel, self.sp_inverse_step,
+            self.sp_inverse_min_feature, self.sp_min_width, self.sp_min_space, self.sp_max_bias, self.sp_grid)
         for spin in spins:
             spin.interpretText()            # keyboard tracking is off: a typed value is not in value() until read
         opts = copy.deepcopy(self.options)
@@ -222,6 +249,9 @@ class AutoOpcDialog(QDialog):
         opts.model.max_iter = int(self.sp_max_iter.value())
         opts.model.tol = float(self.sp_tol.value())
         opts.inverse.iterations = int(self.sp_inverse_iter.value())
+        opts.inverse.pixel = float(self.sp_inverse_pixel.value())
+        opts.inverse.step = float(self.sp_inverse_step.value())
+        opts.inverse.min_feature = float(self.sp_inverse_min_feature.value())
         opts.mrc.min_width = float(self.sp_min_width.value())
         opts.mrc.min_space = float(self.sp_min_space.value())
         opts.mrc.max_bias = float(self.sp_max_bias.value())
@@ -288,10 +318,11 @@ class AutoOpcDialog(QDialog):
         options.progress = progress
         target = list(self._target)
         model = self._model
-        self._task = submit(lambda: correct(target, model, options), self._on_done)
+        self._task = submit(lambda: correct_opc(target, model, options), self._on_done)
 
     def _set_running_ui(self, running: bool) -> None:
         for widget in (self.cmb_stage, self.chk_sraf, self.sp_max_iter, self.sp_tol, self.sp_inverse_iter,
+                       self.sp_inverse_pixel, self.sp_inverse_step, self.sp_inverse_min_feature,
                        self.sp_min_width, self.sp_min_space, self.sp_max_bias, self.sp_grid,
                        self.btn_load, self.btn_save, self.btn_run, self.btn_close):
             widget.setEnabled(not running)

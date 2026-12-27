@@ -1085,14 +1085,17 @@ class MainWindow(QMainWindow):
         new_deltas = np.asarray(recovered, dtype=float) if recovered is not None else None
 
         sraf_on = "sraf" in options.stages
+        # Inverse (ILT) results carry the assists they were evaluated with even without the sraf stage; dropping them
+        # would apply a different mask from the one whose EPE was reported. Both cases replace the assist layer.
+        apply_srafs = sraf_on or stage == "inverse"
         key: Layer | None = None
         new_srafs: list[Polygon] | None = None
-        if sraf_on:
+        if apply_srafs:
             key = assist_key(target, occupied=list(self.polygons), existing=sorted(self.assists))
             new_srafs = [replace(p, layer=key[0], datatype=key[1]) for p in result.srafs]
         plan_polys = dict(self.polygons)
         plan_assists = set(self.assists)
-        if sraf_on and key is not None:
+        if apply_srafs and key is not None:
             if new_srafs:
                 plan_polys[key] = new_srafs
                 plan_assists.add(key)
@@ -1113,7 +1116,7 @@ class MainWindow(QMainWindow):
             return False
 
         before_grid = (eng.grid.nx, eng.grid.ny)
-        if sraf_on and key is not None:
+        if apply_srafs and key is not None:
             if new_srafs:
                 self.polygons[key] = new_srafs
                 self.visible.add(key)

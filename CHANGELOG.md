@@ -5,6 +5,19 @@
 
 ## [Unreleased]
 
+### 修复
+
+- **自动 OPC 的逆向（ILT）默认与结果修复**：旧默认（vendor `InverseOptions`）为 pixel 8 nm、60 轮、步长 0.5 rad 不衰减、
+  `min_feature` 40 nm、`simplify` 4 nm，并且在全部轮廓的并集上做开闭运算——90 nm 孤立线跑完会把末端辅助块与主图形焊成一个
+  160×1072 nm 的偏斜大块，二值掩模 EPE 比连续迭代差一截。新增 `process/ilt.py`（不改 vendor 内核）：ILT 预设改为
+  **12 nm 网格 / 20 轮 / 初始步长 0.25 指数衰减 / 最小特征 12 nm / 简化 2 nm**；记录每轮连续 EPE 并取最优迭代；在 0.38–0.50
+  阈值候选里按**实际印出 EPE** 选最优二值掩模；按连通域逐个开运算、主图形与辅助图形分开清理，丢弃过小/会印出的辅助图形，
+  并复检 `sraf` 条。`inverse` 阶段在 `opc` 与 GUI 都经 `process.correct_opc()` 走新驱动（`rule` / `model` 仍走内核）。
+  GUI 对话框新增「逆向网格像素 / 初始步长 / 最小特征尺寸」与说明；自动 OPC 的 `inverse` 结果即使未勾选 `sraf` 阶段也会
+  把 ILT 辅助图形写入辅助层（并替换旧辅助层），保证画布上的掩模就是量 EPE 的那一个。`opc --print-defaults` 与 `opc.json`
+  的 `inverse` 缺省值同步改为 ILT 预设；显式写了旧值的旧配置仍按旧值运行，需新默认请重新生成模板。实测 90 nm 孤立线
+  EPE rms 5.61 → 1.35 nm、max 13.94 → 3.32 nm（约 22 s），主图形 101×1009 nm + 4 个非印制辅助图形。
+
 ### 新增
 
 - **GUI 统一主题（`gui/theme.py`）**：一份浅色 QSS + 同色 `QPalette` + 10 pt CJK 字体候选表，`theme.apply(app)` 在启动时

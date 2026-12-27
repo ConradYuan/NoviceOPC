@@ -1,9 +1,10 @@
-"""Inverse (pixel) OPC: adjoint gradient vs central differences, and a small patterned end-to-end run.
+"""Inverse (pixel) OPC / ILT: adjoint gradient vs central differences, and the ILT driver end to end.
 
 The vendored `kernel/opc/inverse.py` docstring points at this file for the finite-difference check of its gradient. The
 forward model and gradient are exercised directly on a deliberately small grid (32 nm pixels, 90 x 160 nm target), for
-both tones and with the binarisation / TV regularisers switched on; then the stage is run end to end on a 90 x 300 nm
-rectangle through the engine, including the mask written to and read back from a GDS file.
+both tones and with the binarisation / TV regularisers switched on. The end-to-end test runs the process-layer ILT
+driver with its default preset on a 90 x 300 nm rectangle: smooth convergence, clean main mask, non-printing assists,
+EPE improvement, printed contour and the mask written to and read back from a GDS file.
 """
 from __future__ import annotations
 
@@ -11,12 +12,11 @@ import numpy as np
 import pytest
 
 from noviceopc.kernel.geometry import bbox_of, rectangle
-from noviceopc.kernel.opc.common import InverseOptions, OPCOptions, ProcessModel
-from noviceopc.kernel.opc.engine import correct
+from noviceopc.kernel.opc.common import InverseOptions, ProcessModel
 from noviceopc.kernel.opc.inverse import InverseProblem
 from noviceopc.kernel.optics import Grid
 from noviceopc.kernel.resist import ConstantThreshold
-from noviceopc.process import case_by_key
+from noviceopc.process import case_by_key, correct_opc, default_opc_options
 from noviceopc.process.layout_io import read_polygons, write_polygons
 
 FD_STEP = 1e-5
@@ -85,32 +85,48 @@ def test_inverse_gradient_is_zero_where_a_fixed_assist_mask_is_on():
     assert _fd(prob, theta, iy, ix, 0.02, 0.2) == pytest.approx(float(grad[iy, ix]), rel=1e-4, abs=1e-6)
 
 
-def test_inverse_stage_improves_a_small_pattern_end_to_end(tmp_path):
+def test_ilt_driver_improves_a_small_pattern_end_to_end(tmp_path):
     case = case_by_key("isolated_line")
     target = [rectangle(-45.0, -150.0, 45.0, 150.0)]
     model = case.recipe.model_for(target)
-    options = OPCOptions(stages=("inverse",))
-    options.inverse.pixel = 16.0
-    options.inverse.iterations = 12
+    options = default_opc_options()
+    options.stages = ("inverse",)
+    assert options.inverse.pixel == 12.0 and options.inverse.iterations == 20
+    assert options.inverse.step == pytest.approx(0.25) and options.inverse.min_feature == 12.0
     calls: list[tuple[str, int, float, float]] = []
     options.progress = lambda stage, it, rms, worst: calls.append((stage, it, rms, worst))
 
-    result = correct(target, model, options)
+    result = correct_opc(target, model, options)
 
     assert result.stage_used == "inverse"
-    assert result.polygons and all(p.area > 0.0 for p in result.polygons)
+    assert len(result.polygons) == 1
+    main = result.polygons[0]
+    width, height = main.bbox[2] - main.bbox[0], main.bbox[3] - main.bbox[1]
+    assert abs(width - 90.0) < 25.0 and abs(height - 300.0) < 25.0       # clean OPC bias, not a welded blob
+    assert abs(0.5 * (main.bbox[0] + main.bbox[2])) < 5.0
+    assert abs(0.5 * (main.bbox[1] + main.bbox[3])) < 5.0
+    assert 0 < len(result.srafs) <= 8
+    target_geom = target[0].to_shapely()
+    assert all(not p.to_shapely().intersects(target_geom) for p in result.srafs)
+    assert all(p.area >= 200.0 for p in result.srafs)
+
     assert result.epe_before["n"] > 0 and result.epe_after["n"] == result.epe_before["n"]
-    assert result.epe_after["rms"] < result.epe_before["rms"]
-    assert result.epe_after["max"] < result.epe_before["max"]
+    assert result.epe_after["rms"] < 0.4 * result.epe_before["rms"]
+    assert result.epe_after["max"] < 0.5 * result.epe_before["max"]
     assert result.mrc["ok"] is True
-    assert len(result.log) == 13
-    assert [record["iter"] for record in result.log] == list(range(13))
+
+    assert len(result.log) == 21
+    assert [record["iter"] for record in result.log] == list(range(21))
     assert all(record["stage"] == "inverse" for record in result.log)
-    assert result.log[-1]["rms"] < result.log[0]["rms"]
-    assert [call[:2] for call in calls] == [("inverse", i) for i in range(13)]
+    assert result.log[-1]["rms"] < 0.35 * result.log[0]["rms"]
+    assert [call[:2] for call in calls] == [("inverse", i) for i in range(21)]
 
     mask = result.polygons + result.srafs
-    out = tmp_path / "inverse_mask.gds"
+    grid = model.grid_for(target + mask)
+    printed = model.simulate(mask, grid).contours
+    assert len(printed) == 1                                            # the assists do not print as extra features
+
+    out = tmp_path / "ilt_mask.gds"
     write_polygons(out, mask)
     back = read_polygons(out)
     assert len(back) == len(mask)

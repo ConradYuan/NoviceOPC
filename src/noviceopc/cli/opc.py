@@ -1,6 +1,7 @@
 """``noviceopc opc``: correct a layout file and write the corrected mask.
 
-The physics is the vendored engine (:func:`noviceopc.kernel.opc.engine.correct`); this module is only the command line
+The physics is the vendored engine for rule/model, routed through :func:`noviceopc.process.correct_opc` (which lets
+the ``inverse`` stage use the process-layer ILT driver); this module is only the command line
 around it -- which layers are corrected, which engine runs, and where the mask and the report go. Nothing here imports
 Qt. The reading side (input, layers, recipe) is shared with ``simulate`` through ``common``."""
 from __future__ import annotations
@@ -15,7 +16,7 @@ from pathlib import Path
 
 from ..kernel.geometry import Polygon
 from ..kernel.opc.common import OPCOptions, OPCResult, ProcessModel, RuleOptions
-from ..kernel.opc.engine import correct
+from ..process import correct_opc, default_opc_options
 from ..process.layout_io import write_polygons
 from ..process.opc_config import default_opc_config_text, opc_options_to_dict, read_opc_config
 from .common import Layout, Usage, add_inputs, add_process, derive_output, jsonable, load, parse_layer, source_text
@@ -254,7 +255,7 @@ def _options(args: argparse.Namespace) -> OPCOptions:
         except ValueError as exc:
             raise Usage(f"--config {args.config}: {exc}") from exc
     else:
-        options = OPCOptions()
+        options = default_opc_options()
     stage = args.stage or next((s for s in options.stages if s in STAGES), "model")
     sraf_on = "sraf" in options.stages or bool(args.sraf)
     options.stages = ("sraf", stage) if sraf_on else (stage,)
@@ -301,7 +302,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     model = _model(layout)
     started = time.perf_counter()
     try:
-        result = correct(layout.target, model, options)
+        result = correct_opc(layout.target, model, options)
     except Exception as exc:                                      # noqa: BLE001 - a bad layout must not traceback
         print(f"OPC failed: {exc}", file=sys.stderr)
         return 2

@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,7 @@ from ..kernel.opc.common import (
     RuleOptions,
     SRAFOptions,
 )
+from .ilt import ILT_DEFAULTS, default_opc_options
 
 CONFIG_VERSION = 1
 MAIN_STAGES = ("rule", "model", "inverse")
@@ -57,7 +58,7 @@ def opc_options_to_dict(options: OPCOptions) -> dict[str, object]:
 
 def default_opc_config() -> dict[str, object]:
     """The default options as a config dict: a starting point for a recipe and the ``--print-defaults`` template."""
-    return opc_options_to_dict(OPCOptions())
+    return opc_options_to_dict(default_opc_options())
 
 
 def default_opc_config_text() -> str:
@@ -101,7 +102,7 @@ def parse_opc_config(raw: object) -> OPCOptions:
         mrc=_parse_mrc(data["mrc"]) if "mrc" in data else MRCOptions(),
         rule=_parse_rule(data["rule"]) if "rule" in data else RuleOptions(),
         model=_parse_model(data["model"]) if "model" in data else ModelOptions(),
-        inverse=_parse_inverse(data["inverse"]) if "inverse" in data else InverseOptions(),
+        inverse=_parse_inverse(data["inverse"]) if "inverse" in data else replace(ILT_DEFAULTS),
         sraf=_parse_sraf(data["sraf"]) if "sraf" in data else SRAFOptions(),
     )
 
@@ -269,7 +270,7 @@ def _parse_model(raw: object) -> ModelOptions:
 
 def _parse_inverse(raw: object) -> InverseOptions:
     sec = _section(raw, "inverse", tuple(f.name for f in fields(InverseOptions)))
-    d = InverseOptions()
+    d = ILT_DEFAULTS
     return InverseOptions(
         pixel=_number("inverse.pixel", sec.get("pixel", d.pixel), positive=True),
         iterations=_integer("inverse.iterations", sec.get("iterations", d.iterations), minimum=1),

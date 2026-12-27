@@ -179,3 +179,21 @@ def test_opc_reports_that_nothing_prints_and_exits_nonzero(tmp_path, capsys):
     assert data["opc"]["epe_saturated"] is True
     assert data["opc"]["epe_after_nm"]["rms"] == pytest.approx(data["opc"]["epe_after_nm"]["max"])   # saturated
     assert out.exists()                                       # still written, for inspection
+
+
+def test_opc_inverse_stage_runs_the_ilt_driver_with_its_preset(tmp_path, capsys):
+    cfg = tmp_path / "ilt.json"
+    cfg.write_text(json.dumps({"stages": ["inverse"], "inverse": {"pixel": 24.0, "iterations": 2}}),
+                   encoding="utf-8")
+    out, report = tmp_path / "ilt_mask.gds", tmp_path / "ilt_report.json"
+    code = main(["opc", "--case", "isolated_line", "--config", str(cfg), "--out", str(out),
+                 "--report", str(report), "-q"])
+    assert code == 0
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["opc"]["stage"] == "inverse"
+    assert data["opc"]["iterations"] == 3
+    assert data["opc"]["options"]["inverse"] == {
+        "pixel": 24.0, "iterations": 2, "step": 0.25, "steepness": 40.0, "gamma_binary": 0.02, "tv": 0.0,
+        "min_feature": 12.0, "manhattan": False, "simplify": 2.0, "init": "target",
+    }
+    assert read_polygons(out)

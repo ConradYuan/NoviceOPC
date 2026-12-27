@@ -11,10 +11,10 @@ from noviceopc.kernel.opc.common import (
     InverseOptions,
     ModelOptions,
     MRCOptions,
-    OPCOptions,
     RuleOptions,
     SRAFOptions,
 )
+from noviceopc.process import ILT_DEFAULTS, default_opc_options
 from noviceopc.process.layout_io import layers_of, read_polygons
 from noviceopc.process.opc_config import (
     CONFIG_VERSION,
@@ -51,8 +51,11 @@ def test_default_template_round_trips_to_the_default_options(tmp_path):
 
     path = tmp_path / "opc.json"
     path.write_text(default_opc_config_text(), encoding="utf-8")
-    assert read_opc_config(path) == OPCOptions()
-    assert opc_options_to_dict(OPCOptions()) == data
+    assert read_opc_config(path) == default_opc_options()
+    assert opc_options_to_dict(default_opc_options()) == data
+    assert data["inverse"] == {"pixel": 12.0, "iterations": 20, "step": 0.25, "steepness": 40.0,
+                               "gamma_binary": 0.02, "tv": 0.0, "min_feature": 12.0, "manhattan": False,
+                               "simplify": 2.0, "init": "target"}
     with pytest.raises(ValueError, match="cannot read"):
         read_opc_config(tmp_path / "missing.json")
 
@@ -86,7 +89,7 @@ def test_a_partial_config_keeps_the_defaults_for_everything_else():
     assert options.rule.serif == 12.0 and options.rule.bias_table == RuleOptions().bias_table
     assert options.fragments == FragmentOptions()
     assert options.mrc == MRCOptions()
-    assert options.inverse == InverseOptions()
+    assert options.inverse == ILT_DEFAULTS               # absent inverse fields keep the ILT preset
     assert options.sraf == SRAFOptions()
 
 

@@ -111,7 +111,7 @@ noviceopc gui --free --case dense_lines --lang zh --panels params,inspector
 | 缩放 / 平移 | 滚轮 / 中键或右键拖动 |
 | 画矩形 | 工具栏切到「画矩形」，在画布上拖一个框，图形就落在当前仿真的一层上 |
 | 自动修正一步 | 工具栏「自动修正一步」，或向导第 5 步 |
-| 自动 OPC | 工具栏「自动 OPC…」：选 `rule` / `model` / `inverse` 阶段，调模型迭代上限、`tol`、逆向迭代数与 MRC（最小线宽/间距、最大位移、掩模网格），或「载入 opc.json…」直接读 `opc --print-defaults` 同款的完整配置；后台线程运行 `kernel.opc.engine.correct()`，进度与「停止」都在对话框里，结果作为实验记录的一步（可撤销、可对比） |
+| 自动 OPC | 工具栏「自动 OPC…」：选 `rule` / `model` / `inverse`（ILT）阶段，调模型迭代上限、`tol`、逆向网格像素 / 迭代数 / 初始步长 / 最小特征尺寸与 MRC（最小线宽/间距、最大位移、掩模网格），或「载入 opc.json…」直接读 `opc --print-defaults` 同款的完整配置；后台线程经 `process.correct_opc()` 运行（`rule` / `model` 走内核，`inverse` 走 `process/ilt.py` 的 ILT 驱动），进度与「停止」都在对话框里，结果作为实验记录的一步（可撤销、可对比） |
 | 换工艺节点 | 「参数」页第一行下拉，500 nm g 线到 22 nm EUV 共 10 套 |
 | 调光源形状 | 「参数」页的「光源形状」下拉支持 10 种照明，下面的参数行随形状切换；旁边的预览实时画出瞳孔里的光源分布。自由像素模式下可用「笔刷强度（0–1）」在预览上涂灰度（左键写入、右键擦除），网格 N×N 可调，还能用「导入光源… / 导出光源…」读写 `.src` 等光源文件 |
 | 导入 / 导出 | 「打开 GDS…」读版图，「保存掩模为 GDS…」把当前修正后的掩模写出去，「导出视图为 PNG…」把画布上此刻的画面存成图片（空中像、目标与轮廓、当前的缩放都在里面，不需要另装绘图库） |
@@ -129,12 +129,22 @@ noviceopc gui --free --case dense_lines --lang zh --panels params,inspector
   DOF/EL 直接标在图上。鼠标悬停读出剂量/离焦/CD，点击一个扫描点就把画布切到那个离焦。扫描跑在后台线程，不卡界面。
 - **实验记录**：每完成一次修正（拖边、微调、自动修正、重置、自动 OPC）记一步，带 EPE 均方根与最大值；支持撤销 / 重做（`Ctrl+Z` / `Ctrl+Shift+Z`）、回到任意一步、把某一步的掩模用粉色点划线叠在画布上做前后对比，以及 EPE 随步骤下降的收敛曲线。
 
-**自动 OPC 的结果怎么落到画布上**：内核 `correct()` 返回修正后的掩模多边形。能写成「每条碎片各移多少」的结果（`model`
+**自动 OPC 的结果怎么落到画布上**：`correct_opc()` 返回修正后的掩模多边形。能写成「每条碎片各移多少」的结果（`model`
 阶段、只有 bias 的 `rule` 阶段）会反解成碎片位移写回 `deltas`，碎片仍可继续拖动；带角部 serif、hammerhead 或 `inverse`
 轮廓的结果无法用碎片平移表示，就作为**固定修正掩模**保存（画布显示「固定修正掩模（碎片已锁定）」，拖动与「自动修正一步」
-会提示先撤销或重置）。配置里若包含 `sraf` 阶段，内核放的辅助条写进辅助层（目标层 `datatype + 1` 或已有辅助层），
-撤销 / 重做会连同辅助层一起还原；已有的辅助层不参与内核计算（对话框会提示），要一起优化需勾选 `sraf` 阶段或先清除辅助层。
-自动 OPC 的完整参数可以「保存配置…」成 `opc.json`，之后 `noviceopc opc --config opc.json` 用同一份配置批处理。
+会提示先撤销或重置）。`inverse`（ILT）驱动会同时给出主图形和它验证过的非印制辅助图形：**即使不勾选 `sraf` 阶段，这些
+辅助图形也会写进辅助层**（目标层 `datatype + 1` 或已有辅助层，并替换原有辅助层），否则画出来的掩模就不是量 EPE 的那一个。
+配置里若包含 `sraf` 阶段，内核放的辅助条同样写进辅助层；撤销 / 重做会连同辅助层一起还原。`model` / `rule` 不读取已有
+辅助层（对话框会提示），要一起优化需勾选 `sraf` 阶段或先清除辅助层。自动 OPC 的完整参数可以「保存配置…」成 `opc.json`，
+之后 `noviceopc opc --config opc.json` 用同一份配置批处理。
+
+**逆向（ILT）默认与流程**：`inverse` 阶段由 `process/ilt.py` 驱动（vendor 的前向与伴随梯度在 `kernel/opc/inverse.py`，内核
+源码不改）：默认 **12 nm 网格、20 轮迭代、初始步长 0.25 rad 按指数衰减、最小特征 12 nm、简化 2 nm**；每轮记录连续掩模的
+连续 EPE，取最优迭代，再在 0.38–0.50 的阈值候选里按**实际印出 EPE** 选最优二值掩模；二值化按连通域逐个清理（主图形与
+辅助图形分开开运算，不会被形态学闭运算焊在一起），丢弃过小或会印出来的辅助图形，并把规则放的 `sraf` 条重新检查一遍。
+在 90 nm 孤立线上默认约 20 s 量级（`dense_lines` 约半分钟），EPE rms 5.6 → 1.4 nm 左右；像素更小更精细但明显更慢。旧版
+`opc.json` 里如果显式保存了旧的 `inverse` 值（pixel 8 / step 0.5 / min_feature 40 / simplify 4），仍按文件里的值运行，
+想要新默认请用 `opc --print-defaults` 重新生成。`inverse` 仍只支持恒定阈值光刻胶与名义工艺角。
 - **术语**：中英对照。
 
 画布下方的**联动检查器**回答「为什么」：点画布上的一条边（或按「选最差碎片」），画出沿这条边法线的强度剖面——阈值线、目标边、掩模边、印出的边以及它们之间的 EPE，再用一句话给出原因和对策（例如目标边处强度高于阈值 → 轮廓偏向内侧 → 往哪边推）；没选中时显示全部碎片的 EPE 分布。说明文字里的术语是可以点的链接，点了跳到术语表对应行。
@@ -192,7 +202,8 @@ noviceopc pw --case isolated_line --source-file quasar.src    # 读入光源图�
 hammer_ext / hammer_wing / hammer_len / contact_bias / contact_max / max_space`；`model`：`max_iter / gain / tol / search /
 init_from_rule`；`inverse`：`pixel / iterations / step / steepness / gamma_binary / tv / min_feature / manhattan / simplify /
 init`；`sraf`：`width / distance / pitch / max_bars / min_space / clearance / inset / min_edge / min_width / check_print /
-layer_datatype`）。缺省的节或字段沿用内核默认值；未知键、类型错误、越界值都会以退出码 2 报出具体键名——其中
+layer_datatype`）。缺省的节或字段沿用默认值（除 `inverse` 外是内核默认值；`inverse` 缺省用 ILT 预设：12 nm 网格、20 轮、
+步长 0.25、最小特征 12 nm、简化 2 nm，旧配置里显式写的值仍照旧生效）；未知键、类型错误、越界值都会以退出码 2 报出具体键名——其中
 `model.init_from_rule: true` 会被明确拒绝（vendor 内核声明了这个字段但没有任何阶段读取它）。`--print-defaults` 打印一份
 完整默认配置当模板。显式命令行 flag（`--stage`、`--bias`、`--max-iter`、`--sraf`、`--sraf-width/-distance/-max-bars、
 --sraf-layer`）覆盖配置文件里的对应项，其余配置原样保留。`--report` 的 `opc.options` 回声本次实际生效的全部参数，
@@ -349,7 +360,7 @@ theme.apply(app)          # Fusion 基样式 + 调色板 + 字体 + 样式表，
 - **照明**：光源是瞳孔面（σ 单位）上的强度分布，定义在 `noviceopc.process.source`：在 vendor 内核的 `Source` 之上做了子类扩展（常规、环形、偶极、四极、十字四极、五极、N 极多极、高斯、椭圆 / 椭圆环、自由像素共 10 种），**没有改动内核源码**；内核只回调 `source(sx, sy)`、读 `sigma_max` 并用 `repr` 做缓存键，所以新形状直接进入同一个 SOCS 分解。自由像素可调 3–129 的 `N×N` 网格（覆盖 σ ≤ 1 的瞳孔圆内），每格强度 0–1；`process/source_io.py` 负责它的 `.src` / `.csv` / `.txt` / `.json` 读写。
 - **清场归一化**：对 vendor 内核做了唯一一处改动——`Imager.image_from_transmission()` 除以 `clear_field_response()`。实空间核被裁剪到小于核域的网格时清场响应会掉到 0.98（193 nm / NA 1.35），除以它恢复 TCC(0,0)=1，且不增加 FFT。
 - **光刻胶**：恒定阈值（CTR）。阈值由「孤立线按画出来的尺寸印出来」锚定，锚定场按核域定尺寸——vendor 的 `ProcessModel.anchored` 固定用 2 µm 方阵，比 i 线 / g 线的核域（8λ/NA，5–10 µm）还窄，核会折回到锚定图形上，250 nm KrF 线因此得到 0.2578 而不是 0.2724。锚定在**名义焦面**做，离焦只改成像相位、不改变阈值，所以工艺窗口每个离焦点和画布用同一个阈值。
-- **修正**：边缘碎片化 + EPE 反馈；`FragmentedLayout.build(deltas)` 就是拖边预览的钩子。反馈本身只有一份实现（`preview/feedback.py`：增益 0.6、夹在 ±80 nm），GUI 的「自动修正一步」与课程 runner 都调它。内核里还预留了 MRC、SRAF、ILT 的接口。
+- **修正**：边缘碎片化 + EPE 反馈；`FragmentedLayout.build(deltas)` 就是拖边预览的钩子。反馈本身只有一份实现（`preview/feedback.py`：增益 0.6、夹在 ±80 nm），GUI 的「自动修正一步」与课程 runner 都调它。内核里还预留了 MRC、SRAF、ILT 的接口；ILT 的可用驱动在 `process/ilt.py`（不改 vendor 内核），带 ILT 预设、最优迭代与按实际印出 EPE 选阈值。
 
 ### 已知局限
 
