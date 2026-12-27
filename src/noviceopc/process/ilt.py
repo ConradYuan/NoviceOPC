@@ -10,6 +10,9 @@ via :class:`InverseProblem` and adds the pieces an ILT run needs to be usable:
 * best-iterate selection on the simulated contour EPE of the continuous mask;
 * binarisation threshold selection on the *actual printed* EPE (0.38 .. 0.50), so the mask handed back is the one
   that prints best, not merely the one closest to grey;
+* early stopping on the printed-mask EPE rms of the returned mask (``tol``): a probe at one candidate threshold is
+  checked every few iterations after the warm-up and the run stops only when the final cleaned mask measures below
+  the threshold;
 * component-wise clean-up: every contour is opened on its own, main features are unioned separately from assists,
   tiny pieces are dropped, and any assist that would print is removed;
 * an optional fixed-assist stage ('sraf') handled before and re-checked after the inverse run.
@@ -49,15 +52,20 @@ from ..kernel.resist import extract_contours
 
 MAIN_STAGES = ("rule", "model", "inverse")
 THRESHOLD_CANDIDATES = (0.38, 0.41, 0.44, 0.47, 0.50)
+PROBE_THRESHOLD = 0.44      # one of the candidates, used for cheap convergence probes
+CHECK_EVERY = 4             # iterations between early-stop probes after the warm-up
+
+
 @dataclass
 class IltOptions(InverseOptions):
     """Vendored inverse options plus the ILT driver's convergence tolerance.
 
-    ``tol`` is in nm: the run stops early once the best continuous-frame EPE rms is at or below it (after at least
-    ``min(iterations, max(4, iterations // 4))`` updates, so a one-iteration dip cannot end a dense-line run
-    prematurely). ``tol = 0`` disables this check and runs to ``iterations``."""
+    ``tol`` is in nm and applies to the **printed-mask EPE rms** of the returned result (``epe_after["rms"]``). The
+    driver probes a binarised candidate every ``CHECK_EVERY`` iterations after the warm-up
+    ``min(iterations, max(4, iterations // 4))`` and stops only when the fully selected, cleaned mask is strictly
+    below ``tol``; otherwise it runs to ``iterations``. ``tol = 0`` disables early stopping."""
 
-    tol: float = 1.5
+    tol: float = 2.0
 
 
 ILT_DEFAULTS = IltOptions(
@@ -71,7 +79,7 @@ ILT_DEFAULTS = IltOptions(
     manhattan=False,
     simplify=2.0,
     init="target",
-    tol=1.5,
+    tol=2.0,
 )
 
 Shapely = Any          # shapely Polygon / MultiPolygon; the stubs are not installed
@@ -110,13 +118,19 @@ def correct_opc(target: Sequence[Polygon], model: ProcessModel,
 
 
 def _annotate_model_stop(result: OPCResult, opts: OPCOptions) -> None:
-    """Record why the model loop stopped on its last log entry: tol, stall (4 rounds without improvement) or max."""
+    """Record why the model loop stopped on its last log entry.
+
+    ``tol`` is only reported when the mask actually returned is below the tolerance (max |EPE| < model.tol), so the
+    label and the reported EPE agree. The other reasons are kernel stall (4 rounds without a better rms), max_iter,
+    or ``other`` when the kernel stopped on a tolerance iterate that was not the returned best mask.
+    """
     if result.stage_used != "model" or not result.log:
         return
     last = result.log[-1]
     it = int(last.get("iter", 0))
-    reason: str | None = None
-    if float(last.get("max", float("inf"))) < float(opts.model.tol):
+    after_max = float(result.epe_after.get("max", float("inf")))
+    reason: str | None
+    if after_max < float(opts.model.tol):
         reason = "tol"
     else:
         best_idx = 0
@@ -129,8 +143,9 @@ def _annotate_model_stop(result: OPCResult, opts: OPCOptions) -> None:
             reason = "stall"
         elif it == int(opts.model.max_iter):
             reason = "max_iter"
-    if reason is not None:
-        last["stop"] = reason
+        else:
+            reason = "other"
+    last["stop"] = reason
 
 
 # ------------------------------------------------------------------------------------------------ shapely helpers
@@ -272,6 +287,50 @@ def _filter_candidate(main_polys: list[Polygon], assists: list[Shapely], extra: 
 
 
 # ------------------------------------------------------------------------------------------------ driver
+def _choose_best(m: np.ndarray, grid: Grid, target_union: Shapely, io: InverseOptions, layer: int, dtype: int,
+                 extra: Sequence[Polygon], polys: Sequence[Polygon], pm: ProcessModel, opts: OPCOptions,
+                 points: np.ndarray, normals: np.ndarray):
+    """Binarise at every threshold candidate, clean, and return the candidate with the smallest printed EPE."""
+    chosen = None
+    for threshold in THRESHOLD_CANDIDATES:
+        main_polys, assists = _binarize(m, grid, target_union, io, threshold, layer, dtype)
+        if not main_polys:
+            continue
+        stats, _kept, assist_polys = _filter_candidate(main_polys, assists, extra, polys, pm, opts, layer, dtype,
+                                                       points, normals)
+        key = (stats["rms"], stats["max"])
+        if chosen is None or key < chosen[0]:
+            chosen = (key, main_polys, assist_polys, stats)
+    return chosen
+
+
+def _probe_rms(m: np.ndarray, grid: Grid, target_union: Shapely, io: InverseOptions, layer: int, dtype: int,
+               extra: Sequence[Polygon], polys: Sequence[Polygon], pm: ProcessModel, opts: OPCOptions,
+               points: np.ndarray, normals: np.ndarray) -> float | None:
+    """Cheap early-stop probe: printed EPE rms of the fixed ``PROBE_THRESHOLD`` candidate (None if empty)."""
+    main_polys, assists = _binarize(m, grid, target_union, io, PROBE_THRESHOLD, layer, dtype)
+    if not main_polys:
+        return None
+    stats, _kept, _assist_polys = _filter_candidate(main_polys, assists, extra, polys, pm, opts, layer, dtype,
+                                                    points, normals)
+    return float(stats["rms"])
+
+
+def _finalize(chosen, extra: Sequence[Polygon], polys: Sequence[Polygon], pm: ProcessModel, opts: OPCOptions,
+              points: np.ndarray, normals: np.ndarray):
+    """Add the fixed bars back, re-check them against the chosen mask, and measure the reported EPE."""
+    _key, main_polys, assist_polys, _stats = chosen
+    after, field, level, eval_grid = _evaluate(list(main_polys) + list(assist_polys) + list(extra), polys, pm, opts,
+                                               points, normals)
+    kept_extra = list(extra)
+    if kept_extra:
+        kept_extra = [bar for bar in kept_extra if not _prints(bar.to_shapely(), field, level, eval_grid, pm)]
+        if len(kept_extra) != len(extra):
+            after, _, _, _ = _evaluate(list(main_polys) + list(assist_polys) + kept_extra, polys, pm, opts,
+                                       points, normals)
+    return list(main_polys), list(assist_polys), kept_extra, after
+
+
 def ilt_opc(target: Sequence[Polygon], pm: ProcessModel, opts: OPCOptions) -> OPCResult:
     """Pixel-based inverse OPC with the ILT preset, best-iterate selection and mask clean-up."""
     polys = list(target)
@@ -300,8 +359,12 @@ def ilt_opc(target: Sequence[Polygon], pm: ProcessModel, opts: OPCOptions) -> OP
 
     log: list[dict[str, Any]] = []
     best: tuple[float, float, np.ndarray] | None = None
+    best_it = 0
     tol = float(getattr(io, "tol", ILT_DEFAULTS.tol))
     min_tol_iter = min(io.iterations, max(4, io.iterations // 4))
+    last_probe_it = min_tol_iter - CHECK_EVERY
+    last_probed_best = -1
+    picked = None
     for it in range(io.iterations + 1):
         frac = it / max(1, io.iterations)
         gamma = io.gamma_binary * (1.0 + 19.0 * frac * frac)
@@ -311,50 +374,45 @@ def ilt_opc(target: Sequence[Polygon], pm: ProcessModel, opts: OPCOptions) -> OP
         log.append({"stage": "inverse", "iter": it, "rms": st["rms"], "max": st["max"], "cost": float(cost)})
         if best is None or (st["rms"], st["max"]) < (best[0], best[1]):
             best = (st["rms"], st["max"], theta.copy())
+            best_it = it
         if opts.progress is not None and opts.progress("inverse", it, st["rms"], st["max"]) is False:
             log[-1]["stop"] = "cancelled"
             break
-        stop: str | None = None
-        if tol > 0.0 and it >= min_tol_iter and best[0] <= tol:
-            stop = "tol"
-        elif it == io.iterations:
-            stop = "max_iter"
-        if stop is not None:
-            log[-1]["stop"] = stop
+        if it == io.iterations:
             break
+        if (tol > 0.0 and it >= min_tol_iter and it - last_probe_it >= CHECK_EVERY
+                and best_it != last_probed_best):
+            m_try = 0.5 * (1.0 + np.cos(best[2]))
+            probe = _probe_rms(m_try, grid, target_union, io, layer, dtype, extra, polys, pm, opts, points, normals)
+            last_probe_it = it
+            last_probed_best = best_it
+            if probe is not None and probe < tol:
+                trial = _choose_best(m_try, grid, target_union, io, layer, dtype, extra, polys, pm, opts,
+                                     points, normals)
+                if trial is not None:
+                    mp, ap, kept_extra, af = _finalize(trial, extra, polys, pm, opts, points, normals)
+                    if af["rms"] < tol:                      # the returned mask, not just the probe, must pass
+                        picked = (mp, ap, kept_extra, af)
+                        log[-1]["stop"] = "tol"
+                        break
         lr = io.step * (0.05 + 0.95 * math.exp(-3.0 * frac))
         mom1 = b1 * mom1 + (1.0 - b1) * grad
         mom2 = b2 * mom2 + (1.0 - b2) * grad * grad
         theta = theta - lr * (mom1 / (1.0 - b1 ** (it + 1))) / (np.sqrt(mom2 / (1.0 - b2 ** (it + 1))) + eps)
 
-    assert best is not None
-    m_best = 0.5 * (1.0 + np.cos(best[2]))
     before, _, _, _ = _evaluate(polys + extra, polys, pm, opts, points, normals)
-
-    chosen: tuple[tuple[float, float], list[Polygon], list[Shapely], list[Polygon]] | None = None
-    for threshold in THRESHOLD_CANDIDATES:
-        main_polys, assists = _binarize(m_best, grid, target_union, io, threshold, layer, dtype)
-        if not main_polys:
-            continue
-        stats, kept, assist_polys = _filter_candidate(main_polys, assists, extra, polys, pm, opts, layer, dtype,
-                                                     points, normals)
-        key = (stats["rms"], stats["max"])
-        if chosen is None or key < chosen[0]:
-            chosen = (key, main_polys, kept, assist_polys)
-    if chosen is None:
-        raise ValueError("inverse OPC produced no mask polygons; check the target and min_feature")
-
-    _, main_polys, kept_assists, assist_polys = chosen
-
-    # The kernel re-checks its own rule-placed bars against the corrected main mask; do the same here.
-    mask_now = main_polys + assist_polys + extra
-    after, field, level, eval_grid = _evaluate(mask_now, polys, pm, opts, points, normals)
-    if extra:
-        kept_extra = [bar for bar in extra if not _prints(bar.to_shapely(), field, level, eval_grid, pm)]
-        if len(kept_extra) != len(extra):
-            extra = kept_extra
-            after, _, _, _ = _evaluate(main_polys + assist_polys + extra, polys, pm, opts, points, normals)
-    all_srafs = assist_polys + extra
+    if picked is None:
+        assert best is not None
+        m_best = 0.5 * (1.0 + np.cos(best[2]))
+        trial = _choose_best(m_best, grid, target_union, io, layer, dtype, extra, polys, pm, opts, points, normals)
+        if trial is None:
+            raise ValueError("inverse OPC produced no mask polygons; check the target and min_feature")
+        picked = _finalize(trial, extra, polys, pm, opts, points, normals)
+    main_polys, assist_polys, kept_extra, after = picked
+    if "stop" not in log[-1]:
+        # ``tol`` always means the reported printed EPE rms is strictly below the threshold.
+        log[-1]["stop"] = "tol" if (tol > 0.0 and float(after["rms"]) < tol) else "max_iter"
+    all_srafs = assist_polys + kept_extra
 
     lib = Library(name="OPC")
     cell = lib.new_cell("OPC_TOP")

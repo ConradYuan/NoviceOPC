@@ -138,25 +138,26 @@ noviceopc gui --free --case dense_lines --lang zh --panels params,inspector
 辅助层（对话框会提示），要一起优化需勾选 `sraf` 阶段或先清除辅助层。自动 OPC 的完整参数可以「保存配置…」成 `opc.json`，
 之后 `noviceopc opc --config opc.json` 用同一份配置批处理。
 
-**各模式的收敛阈值与提前停止**：
-- `model`：`model.tol`（默认 **1.0 nm**）是**最大 |EPE|** 阈值，低于它即停；另有内核自带的 4 轮 EPE rms 不再改善（stall）与
-  `max_iter` 上限。日志末条会记 `stop: "tol" | "stall" | "max_iter"`。
-- `inverse`（ILT）：`inverse.tol`（默认 **1.5 nm**）是**连续掩模 EPE rms** 阈值；最优 rms 低于它即停，但至少要跑过
-  `min(iterations, max(4, iterations // 4))` 轮（默认 20 轮时至少 5 轮，避免密集线前几轮的瞬时低谷误导）；`tol = 0`
-  关闭该检查，跑满 `iterations`。日志末条同样记 `stop`（`tol` / `max_iter` / `cancelled`）。
+**各模式的收敛阈值与提前停止**（停止条件都以**返回掩模实际报告的 EPE** 为准，不会出现 `stop: "tol"` 但报告 EPE 仍超阈值）：
+- `model`：`model.tol`（默认 **1.0 nm**）是返回掩模的**最大 |EPE|** 阈值；只有返回掩模的最大 EPE 严格小于它才记 `tol`，
+  否则按内核实际停止原因记 `stall`（4 轮 EPE rms 不再改善）/ `max_iter`（极端情况下 `other`）。
+- `inverse`（ILT）：`inverse.tol`（默认 **2.0 nm**）是返回掩模的**印出 EPE rms**（`epe_after.rms`）阈值。至少跑过
+  `min(iterations, max(4, iterations // 4))` 轮（默认 20 轮时 5 轮）后，每隔 4 轮用单个候选阈值做一次快速探测；只有探测
+  低于阈值时才做完整的 5 阈值选优与清理，并在**最终清理后的掩模** rms 仍严格小于阈值时提前停止；否则继续迭代，跑满
+  `iterations`（`max_iter`）。`tol = 0` 关闭提前停止。日志末条记 `stop`（`tol` / `max_iter` / `cancelled`）。
 - `rule`：单次规则修正，不迭代，没有收敛阈值。
-- 实测默认：90 nm 孤立线连续 EPE rms 在第 13/20 轮达到 1.5 nm 内并停止，二值掩模 EPE rms 5.61 → 1.84 nm / max 13.94 →
-  3.76 nm（约 20 s）；把阈值调到 1.0 nm 以下会跑满 20 轮，结果 1.35 / 3.32 nm。`dense_lines` 在第 5/20 轮停止，结果与跑满
-  20 轮相同（EPE rms 5.25 → 3.46 nm，max 10.97 → 8.12 nm），耗时约 19 s（跑满约 33 s）。
+- 默认实测：90 nm 孤立线在第 13/20 轮停止（`tol`），返回掩模 EPE rms 5.61 → **1.84 nm**（< 2.0）/ max 13.94 → 3.76 nm，
+  约 25 s；把阈值降到 1.0 nm 会跑满 20 轮并得到 1.35 / 3.32 nm。`dense_lines` 返回掩模 rms 3.46 nm 高于 2.0，因此跑满
+  20 轮并记 `max_iter`（约 35 s；阈值调到 3.5 以上才会提前停）。90×300 nm 矩形最终 1.56 nm < 2.0，记 `tol`；`contact`
+  最终 3.14 nm，跑满 20 轮记 `max_iter`（约 8 s）。
 
 **逆向（ILT）默认与流程**：`inverse` 阶段由 `process/ilt.py` 驱动（vendor 的前向与伴随梯度在 `kernel/opc/inverse.py`，内核
-源码不改）：默认 **12 nm 网格、20 轮迭代、收敛阈值 1.5 nm（连续 EPE rms）、初始步长 0.25 rad 按指数衰减、最小特征
-12 nm、简化 2 nm**；每轮记录连续掩模的连续 EPE，取最优迭代，再在 0.38–0.50 的阈值候选里按**实际印出 EPE** 选最优二值
-掩模；二值化按连通域逐个清理（主图形与辅助图形分开开运算，不会被形态学闭运算焊在一起），丢弃过小或会印出来的辅助
-图形，并把规则放的 `sraf` 条重新检查一遍。像素更小更精细但明显更慢。旧版 `opc.json` 里如果显式保存了旧的 `inverse` 值
-（pixel 8 / step 0.5 / min_feature 40 / simplify 4），仍按文件里的值运行，想要新默认请用 `opc --print-defaults` 重新生成。
-`inverse` 仍只支持恒定阈值光刻胶与名义工艺角。
-- **术语**：中英对照。
+源码不改）：默认 **12 nm 网格、20 轮迭代、收敛阈值 2.0 nm（返回掩模印出 EPE rms）、初始步长 0.25 rad 按指数衰减、
+最小特征 12 nm、简化 2 nm**；每轮记录连续掩模的连续 EPE，取最优迭代，再在 0.38–0.50 的阈值候选里按**实际印出 EPE**
+选最优二值掩模；二值化按连通域逐个清理（主图形与辅助图形分开开运算，不会被形态学闭运算焊在一起），丢弃过小或会印出来
+的辅助图形，并把规则放的 `sraf` 条重新检查一遍。像素更小更精细但明显更慢。旧版 `opc.json` 里如果显式保存了旧的
+`inverse` 值（pixel 8 / step 0.5 / min_feature 40 / simplify 4），仍按文件里的值运行，想要新默认请用
+`opc --print-defaults` 重新生成。`inverse` 仍只支持恒定阈值光刻胶与名义工艺角。- **术语**：中英对照。
 
 画布下方的**联动检查器**回答「为什么」：点画布上的一条边（或按「选最差碎片」），画出沿这条边法线的强度剖面——阈值线、目标边、掩模边、印出的边以及它们之间的 EPE，再用一句话给出原因和对策（例如目标边处强度高于阈值 → 轮廓偏向内侧 → 往哪边推）；没选中时显示全部碎片的 EPE 分布。说明文字里的术语是可以点的链接，点了跳到术语表对应行。
 
@@ -214,7 +215,7 @@ hammer_ext / hammer_wing / hammer_len / contact_bias / contact_max / max_space`�
 init_from_rule`；`inverse`：`pixel / iterations / step / steepness / gamma_binary / tv / min_feature / manhattan / simplify /
 init / tol`；`sraf`：`width / distance / pitch / max_bars / min_space / clearance / inset / min_edge / min_width / check_print /
 layer_datatype`）。缺省的节或字段沿用默认值（除 `inverse` 外是内核默认值；`inverse` 缺省用 ILT 预设：12 nm 网格、20 轮、
-收敛阈值 1.5 nm、步长 0.25、最小特征 12 nm、简化 2 nm，旧配置里显式写的值仍照旧生效）；未知键、类型错误、越界值都会以
+收敛阈值 2.0 nm（返回掩模印出 EPE rms）、步长 0.25、最小特征 12 nm、简化 2 nm，旧配置里显式写的值仍照旧生效）；未知键、类型错误、越界值都会以
 退出码 2 报出具体键名——其中
 `model.init_from_rule: true` 会被明确拒绝（vendor 内核声明了这个字段但没有任何阶段读取它）。`--print-defaults` 打印一份
 完整默认配置当模板。显式命令行 flag（`--stage`、`--bias`、`--max-iter`、`--sraf`、`--sraf-width/-distance/-max-bars、

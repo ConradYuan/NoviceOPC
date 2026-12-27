@@ -8,12 +8,13 @@
 ### 修复
 
 - **各模式收敛阈值与提前停止**：`model` 沿用 `model.tol`（默认 1.0 nm 最大 EPE，另有 4 轮 rms 不改善即停的 stall 与
-  `max_iter`）；新增 `process/ilt.py::IltOptions(InverseOptions)` 的 `inverse.tol`（默认 1.5 nm 连续 EPE rms），ILT 最优
-  rms 低于该值即提前停止（至少跑过 `min(iterations, max(4, iterations // 4))` 轮，`tol=0` 关闭该检查）；`rule` 单次修正
-  无迭代。日志末条记录 `stop` 原因（`tol` / `stall` / `max_iter` / `cancelled`，model 的由 `correct_opc` 补注）；GUI 对话框
-  新增「收敛阈值（逆向 EPE rms）」，`opc.json` 的 `inverse` 节新增 `tol`（缺省 1.5）。实测 90 nm 孤立线默认在第 13/20 轮
-  达标停止（EPE rms 5.61 → 1.84 nm，跑满 20 轮为 1.35 nm）；`dense_lines` 第 5/20 轮停止，结果与跑满相同（5.25 → 3.46 nm，
-  约 19 s 对比 33 s）。
+  `max_iter`），只有返回掩模的最大 EPE 严格小于它才记 `tol`；新增 `process/ilt.py::IltOptions(InverseOptions)` 的
+  `inverse.tol`（默认 2.0 nm **返回掩模印出 EPE rms**），至少跑过 `min(iterations, max(4, iterations // 4))` 轮后每隔 4 轮
+  用单阈值候选快速探测，探测达标才做完整 5 阈值选优与清理，并在最终掩模 rms 严格小于阈值时提前停止，否则跑满
+  `iterations`（`tol=0` 关闭）；`rule` 单次修正无迭代。日志末条记录 `stop` 原因（`tol` / `stall` / `max_iter` /
+  `cancelled` / `other`）；GUI 对话框新增「收敛阈值（逆向印出 EPE rms）」并写清判定口径，`opc.json` 的 `inverse` 节新增
+  `tol`（缺省 2.0）。实测 90 nm 孤立线默认在第 13/20 轮停止（`tol`），返回 EPE rms 5.61 → 1.84 nm（< 2.0，约 25 s）；
+  `dense_lines` 返回 rms 3.46 nm 未达 2.0，跑满 20 轮记 `max_iter`。
 
 - **自动 OPC 的逆向（ILT）默认与结果修复**：旧默认（vendor `InverseOptions`）为 pixel 8 nm、60 轮、步长 0.5 rad 不衰减、
   `min_feature` 40 nm、`simplify` 4 nm，并且在全部轮廓的并集上做开闭运算——90 nm 孤立线跑完会把末端辅助块与主图形焊成一个

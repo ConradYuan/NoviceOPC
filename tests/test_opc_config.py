@@ -55,7 +55,7 @@ def test_default_template_round_trips_to_the_default_options(tmp_path):
     assert opc_options_to_dict(default_opc_options()) == data
     assert data["inverse"] == {"pixel": 12.0, "iterations": 20, "step": 0.25, "steepness": 40.0,
                                "gamma_binary": 0.02, "tv": 0.0, "min_feature": 12.0, "manhattan": False,
-                               "simplify": 2.0, "init": "target", "tol": 1.5}
+                               "simplify": 2.0, "init": "target", "tol": 2.0}
     with pytest.raises(ValueError, match="cannot read"):
         read_opc_config(tmp_path / "missing.json")
 

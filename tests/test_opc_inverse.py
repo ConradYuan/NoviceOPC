@@ -93,6 +93,7 @@ def test_ilt_driver_improves_a_small_pattern_end_to_end(tmp_path):
     options.stages = ("inverse",)
     assert options.inverse.pixel == 12.0 and options.inverse.iterations == 20
     assert options.inverse.step == pytest.approx(0.25) and options.inverse.min_feature == 12.0
+    assert options.inverse.tol == pytest.approx(2.0)
     calls: list[tuple[str, int, float, float]] = []
     options.progress = lambda stage, it, rms, worst: calls.append((stage, it, rms, worst))
 
@@ -119,7 +120,7 @@ def test_ilt_driver_improves_a_small_pattern_end_to_end(tmp_path):
     assert [record["iter"] for record in result.log] == list(range(21))
     assert all(record["stage"] == "inverse" for record in result.log)
     assert result.log[-1]["rms"] < 0.35 * result.log[0]["rms"]
-    assert result.log[-1]["stop"] == "max_iter"                # 1.5 nm is below this pattern's continuous floor
+    assert result.log[-1]["stop"] == "tol" and result.epe_after["rms"] < options.inverse.tol
     assert [call[:2] for call in calls] == [("inverse", i) for i in range(21)]
 
     mask = result.polygons + result.srafs
@@ -153,7 +154,7 @@ def test_ilt_stops_at_its_convergence_tolerance_after_the_warmup():
     assert [record["iter"] for record in result.log] == [0, 1, 2, 3, 4]
     assert [record["iter"] for record in result.log] == calls
     assert result.log[-1]["stop"] == "tol"
-    assert result.log[-1]["rms"] < 50.0 and result.polygons
+    assert result.epe_after["rms"] < options.inverse.tol and result.polygons
 
 
 def test_model_stage_stops_when_max_epe_is_below_tol():
@@ -170,3 +171,20 @@ def test_model_stage_stops_when_max_epe_is_below_tol():
     assert result.stage_used == "model"
     assert len(result.log) == 1 and result.log[-1]["iter"] == 0
     assert result.log[-1]["max"] < 50.0 and result.log[-1]["stop"] == "tol"
+
+
+def test_ilt_reports_max_iter_when_the_returned_mask_stays_above_tol():
+    case = case_by_key("isolated_line")
+    target = [rectangle(-45.0, -150.0, 45.0, 150.0)]
+    model = case.recipe.model_for(target)
+    options = default_opc_options()
+    options.stages = ("inverse",)
+    options.inverse.pixel = 16.0
+    options.inverse.iterations = 4
+    options.inverse.tol = 0.1                                           # unreachable in four rounds
+
+    result = correct_opc(target, model, options)
+
+    assert [record["iter"] for record in result.log] == [0, 1, 2, 3, 4]
+    assert result.log[-1]["stop"] == "max_iter"
+    assert result.epe_after["rms"] >= options.inverse.tol
